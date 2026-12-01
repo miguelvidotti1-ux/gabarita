@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Runtime analytics must stay outside source control
+data/admin-analytics.json*

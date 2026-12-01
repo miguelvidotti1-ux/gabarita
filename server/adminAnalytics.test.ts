@@ -1,0 +1,12 @@
+import { describe,it,expect,vi,afterEach } from 'vitest';
+import express from 'express';
+import { aggregate, createAdminAnalyticsRouter } from './adminAnalytics';
+import { resources } from '../shared/analytics/catalog';
+import { getAnalyticsPayments } from './analyticsPayments';
+afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
+describe('analytics',()=>{
+ it('filters dates and includes zero-access pages and resources',()=>{const now=Date.now();const r=aggregate({since:now-10*86400000,events:[{ts:now,kind:'page',id:'home'},{ts:now-9*86400000,kind:'page',id:'home'},{ts:now,kind:'link',id:resources[0].url}]},7,now);expect(r.views).toBe(1);expect(r.pages.find(p=>p.id==='home')?.count).toBe(1);expect(r.pages.find(p=>p.id==='redacao')?.count).toBe(0);expect(r.links.find(p=>p.url===resources[0].url)?.count).toBe(1);expect(r.links.some(p=>p.count===0)).toBe(true);});
+ it('rejects anonymous dashboard, revenue and tracking requests',async()=>{const app=express();app.use(express.json());app.use(createAdminAnalyticsRouter());const server=app.listen(0);try{const port=(server.address() as any).port;for(const route of ['dashboard','payments'])expect((await fetch(`http://localhost:${port}/${route}`)).status).toBe(403);expect((await fetch(`http://localhost:${port}/event`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'page',id:'home',email:'miguelvidotti1@gmail.com'})})).status).toBe(401);}finally{server.close();}});
+ it('deduplicates payments and excludes pending, test and unrelated payments',async()=>{vi.stubEnv('MP_ACCESS_TOKEN','APP_USR-fixture');const base={live_mode:true,currency_id:'BRL',metadata:{plan_id:'mensal'},status:'approved',transaction_amount:29.99};const results=[{...base,id:1},{...base,id:1},{...base,id:2,status:'refunded'},{...base,id:3,transaction_amount_refunded:10},{...base,id:4,status:'pending'},{...base,id:5,live_mode:false},{...base,id:6,metadata:{}}];vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({paging:{total:results.length},results})}));const r=await getAnalyticsPayments();expect(r.count).toBe(3);expect(r.total).toBe(49.98);});
+ it('does not display partial revenue after an API error',async()=>{vi.stubEnv('MP_ACCESS_TOKEN','APP_USR-fixture');vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({paging:{total:2},results:[{id:1}]})}).mockResolvedValueOnce({ok:false}));await expect(getAnalyticsPayments()).rejects.toThrow('indisponível');});
+});

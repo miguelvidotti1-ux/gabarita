@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createAdminAnalyticsRouter } from "./server/adminAnalytics";
 import express from "express";
 import path from "path";
 import fs from "fs";
@@ -28,6 +29,7 @@ async function startServer() {
   const PORT = 3000;
   app.use(express.json({ limit: "20mb" }));
   app.use(cookieParser());
+  app.use("/api/analytics", createAdminAnalyticsRouter());
 
   // ========== MULTER (upload de arquivos) — deve vir ANTES de qualquer rota ==========
   const upload = multer({
