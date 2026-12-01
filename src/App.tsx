@@ -4,6 +4,8 @@
  */
 
 import * as React from 'react';
+import AdminAnalytics from './components/AdminAnalytics';
+import { useAdminAnalytics } from './hooks/useAdminAnalytics';
 import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider, User } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { doc, getDoc, setDoc, getDocFromServer } from 'firebase/firestore';
@@ -62,12 +64,14 @@ export default function App() {
   const [activeTab, setActiveTab] = React.useState(() => {
     try {
       if (typeof window !== 'undefined') {
+        if (window.location.pathname === '/admin') return 'admin';
         if (window.location.pathname === '/sisu') return 'sisu';
         if (window.location.pathname === '/treino') return 'treino';
       }
     } catch {}
     return 'home';
   });
+  useAdminAnalytics(activeTab);
   const [selectedVestibular, setSelectedVestibular] = React.useState<Vestibular>(Vestibular.ENEM);
   const [loading, setLoading] = React.useState(false);
   const [quizQuestions, setQuizQuestions] = React.useState<Question[]>([]);
@@ -250,6 +254,7 @@ export default function App() {
 
   const renderContent = () => {
     switch (activeTab) {
+      case 'admin': return <AdminAnalytics />;
       case 'home':
         return (
           <HomeView

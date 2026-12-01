@@ -30,6 +30,7 @@ const VALID_PLANS = new Set<string>(PLANOS_IDS_VALIDOS);
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
+  emailVerified: boolean;
   role: 'admin' | 'user';
   hasActiveSubscription: boolean;
   idToken: string;
@@ -119,6 +120,7 @@ export async function authenticateFirebaseUser(req: Request): Promise<VerifiedFi
     return {
       uid,
       email,
+      emailVerified,
       role: isAdmin ? 'admin' : 'user',
       hasActiveSubscription,
       idToken: token,

@@ -164,6 +164,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
         },
         { id: 'planos', label: 'Plano & Assinatura', icon: Crown },
         { id: 'sobre', label: 'Sobre o App', icon: Info },
+        ...(user?.email?.toLowerCase() === 'miguelvidotti1@gmail.com' ? [{ id: 'admin', label: 'Painel administrativo', icon: BarChart2 }] : []),
       ]
     }
   ];
