@@ -172,30 +172,7 @@ export default function App() {
     const handleAbrirOnboarding = () => setShowOnboarding(true);
     window.addEventListener('abrir-onboarding', handleAbrirOnboarding);
 
-    if (user) {
-      const localCompleted = localStorage.getItem('vestibularpro_onboarding_completo') === 'true';
-      if (!localCompleted) {
-        const uid = user.uid || user.email || 'usuario_padrao';
-        fetch('/api/auth/me', {
-          headers: { 'x-usuario-id': uid }
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            if (data && !data.onboarding_completo) {
-              setShowOnboarding(true);
-            } else if (data?.onboarding_completo) {
-              localStorage.setItem('vestibularpro_onboarding_completo', 'true');
-            } else {
-              setShowOnboarding(true);
-            }
-          })
-          .catch(() => {
-            if (!localCompleted) {
-              setShowOnboarding(true);
-            }
-          });
-      }
-    }
+    // A configuração do plano começa quando o estudante a solicita.
 
     return () => {
       window.removeEventListener('abrir-onboarding', handleAbrirOnboarding);
@@ -252,7 +229,7 @@ export default function App() {
     switch (activeTab) {
       case 'home':
         return (
-          <HomeView
+          <HomeView firstName={String(user?.displayName || user?.nome || "").trim().split(/\s+/)[0]}
             setActiveTab={setActiveTab}
             selectedVestibular={selectedVestibular}
             setSelectedVestibular={setSelectedVestibular}
@@ -323,10 +300,10 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-main)] tracking-tight">
-                  Músicas para Estudo & Concentração
+                  Música e foco
                 </h1>
                 <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-                  Ambiente sonoro curado com integração Spotify Connect para foco profundo, resolução de exercícios e memorização.
+                  Escolha uma playlist e ajuste o tempo da sua sessão.
                 </p>
               </div>
             </div>
@@ -392,9 +369,11 @@ export default function App() {
         return <Biblioteca />;
       case 'sobre':
         return <Sobre />;
+      case 'desempenho':
+      case 'relatorios':
       case 'dashboard':
         return (
-          <Dashboard
+          <Dashboard page={activeTab}
             selectedVestibular={selectedVestibular}
             onOpenSisu={() => setActiveTab('sisu')}
             onOpenTreino={() => setActiveTab('treino')}
@@ -497,7 +476,7 @@ export default function App() {
         </ErrorBoundary>
       )}
       <DynamicOnboardingModal
-        isOpen={showOnboarding}
+        isOpen={showOnboarding} onDismiss={() => setShowOnboarding(false)}
         currentUser={user}
         onClose={(resumo) => {
           setShowOnboarding(false);

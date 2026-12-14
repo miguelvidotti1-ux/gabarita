@@ -1402,22 +1402,8 @@ export default function GabaritosOficiais() {
         
         <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
           <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-[10px] font-black uppercase tracking-widest border border-indigo-500/20">
-                <CheckCircle2 size={12} className="text-indigo-400 animate-pulse" />
-                Base Prorrogada e Autêntica
-              </div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 text-emerald-300 rounded-full text-[10px] font-black uppercase tracking-widest border border-emerald-500/20">
-                <FileSpreadsheet size={12} className="text-emerald-400" />
-                + de 200 provas
-              </div>
-            </div>
-            <h1 className="text-4xl md:text-5xl font-black tracking-tight leading-none">
-              Biblioteca de <span className="text-indigo-400">Gabaritos</span>
-            </h1>
-            <p className="text-slate-400 max-w-xl font-medium leading-relaxed text-sm md:text-base">
-              Acesse o banco inteligente de gabaritos oficiais das últimas edições dos maiores vestibulares do país. Analise a coerência das questões com justificativas didáticas.
-            </p>
+            <h1>Gabaritos</h1>
+            <p className="gb-note">Busque por prova, ano ou caderno.</p>
           </div>
         </div>
       </div>
@@ -1460,48 +1446,18 @@ export default function GabaritosOficiais() {
         </div>
       </div>
 
-      {/* Grid of beautiful exam cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <AnimatePresence mode="popLayout">
-          {filteredList.map((g) => (
-            <motion.div
-              layout
-              key={g.id}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              onClick={() => setSelectedGabarito(g)}
-              className="group bg-[var(--bg-card)] border border-[var(--border-light)] p-6 rounded-2xl hover:border-[var(--primary)] hover:bg-[var(--bg-card-elevated)] transition-all cursor-pointer shadow-sm hover:shadow-xl hover:-translate-y-1"
-            >
-              <div className="flex justify-between items-start mb-5">
-                <div className="p-3 bg-[var(--bg-hover)] text-[var(--primary)] rounded-xl border border-[var(--border-light)] group-hover:bg-[var(--primary)] group-hover:text-white transition-all">
-                  <FileSpreadsheet size={22} />
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                  {g.pdfUrl && (
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                      PDF Oficial
-                    </span>
-                  )}
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--primary)] bg-[var(--bg-badge)] px-2.5 py-1 rounded-full whitespace-nowrap border border-[var(--primary-border)]">
-                    {g.questoes.length} Questões
-                  </span>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-label)]">{g.ano}</p>
-                <h3 className="text-xl font-bold text-[var(--text-main)] group-hover:text-[var(--primary)] transition-colors">{g.exame}</h3>
-                <p className="text-xs text-[var(--text-muted)]">Caderno {g.caderno} • Dia {g.dia}</p>
-              </div>
-              <div className="mt-5 pt-4 border-t border-[var(--border-light)] flex items-center justify-between text-[var(--primary)] font-bold text-xs">
-                <span>Acessar Biblioteca</span>
-                <ChevronRight size={15} className="transition-transform group-hover:translate-x-1" />
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-
+      {filteredList.length > 0 && <div className="gb-library">
+        <div className="gb-line gb-columns" aria-hidden="true">
+          <span>Prova</span><span>Ano</span><span>Caderno</span><span>Questões</span><span>Arquivo</span><span></span>
+        </div>
+        {filteredList.map(g => <button key={g.id} type="button" className="gb-line" onClick={()=>setSelectedGabarito(g)}>
+          <strong>{g.exame}</strong><span>{g.ano}</span>
+          <span>{g.caderno} · Dia {g.dia}</span>
+          <span>{g.questoes.length} <small>questões</small></span>
+          <span>{g.pdfUrl ? 'PDF' : 'Digital'}</span>
+          <span className="gb-open">Abrir <ChevronRight size={15}/></span>
+        </button>)}
+      </div>}
       {filteredList.length === 0 && (
         <div className="text-center py-16 bg-[var(--bg-card)] rounded-2xl border border-dashed border-[var(--border-light)]">
           <FileText size={40} className="mx-auto text-[var(--text-label)] mb-3" />

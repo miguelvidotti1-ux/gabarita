@@ -69,16 +69,8 @@ export const TreinoSetup: React.FC<TreinoSetupProps> = ({
       {/* Cabeçalho editorial limpo */}
       <div className="p-6 sm:p-8 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-light)] shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--primary)] dark:text-blue-400">
-            <Zap size={15} />
-            <span>Treino Rápido · Gabarita</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-[var(--text-main)]">
-            Prática objetiva de alta velocidade
-          </h1>
-          <p className="text-sm text-[var(--text-muted)] max-w-2xl">
-            Resolva questões reais e modelo de vestibular com correção instantânea, atalhos de teclado, revisão espaçada e explicação sob demanda.
-          </p>
+          <h1>Treino rápido</h1>
+          <p className="gb-note">Escolha o modo de treino e revise as respostas ao terminar.</p>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">

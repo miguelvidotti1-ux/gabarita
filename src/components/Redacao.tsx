@@ -696,27 +696,8 @@ export default function Redacao({ vestibular, setVestibular }: { vestibular: Ves
         
         <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
           <div className="space-y-4 max-w-3xl">
-            <div className="flex flex-wrap gap-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-[10px] font-black uppercase tracking-widest border border-blue-500/20">
-                <PenTool size={12} className="text-blue-400" />
-                Laboratório de Redação
-              </div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 text-emerald-300 rounded-full text-[10px] font-black uppercase tracking-widest border border-emerald-500/20">
-                <CheckCircle2 size={12} className="text-emerald-400" />
-                Bancas Oficiais 2026
-              </div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-purple-500/20 text-purple-300 rounded-full text-[10px] font-black uppercase tracking-widest border border-purple-500/20">
-                <Sparkles size={12} className="text-purple-400" />
-                CorrigeBot IA
-              </div>
-            </div>
-            <h1 className="text-4xl md:text-5xl font-black tracking-tight leading-none">
-              Oficina de <span className="text-blue-400">Redação & CorrigeBot</span>
-            </h1>
-            <p className="text-slate-400 font-medium leading-relaxed text-sm md:text-base">
-              Escreva, fotografe folhas manuscritas ou dite seu texto. Receba correções linha a linha
-              com as rubricas e critérios oficiais de avaliação do ENEM, Fuvest, Unicamp, Unesp e ITA.
-            </p>
+            <h1>Redação</h1>
+            <p className="gb-note">Escolha a banca e envie seu texto por escrita, foto ou voz.</p>
           </div>
 
           <div className="bg-[var(--bg-hover)] p-5 px-6 rounded-2xl border border-[var(--border-light)] text-center shrink-0 flex items-center gap-4 shadow-sm">

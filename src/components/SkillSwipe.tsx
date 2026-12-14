@@ -544,16 +544,8 @@ export default function SkillSwipe() {
       {/* SkillSwipe Logo Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-pink-500/10 p-6 md:p-8 rounded-[2rem] border border-[var(--card-border)] shadow-sm">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider">
-            <Sparkles size={12} />
-            <span>Módulo de Memorização Rápida</span>
-          </div>
-          <h1 className="text-3xl md:text-4xl font-extrabold text-[var(--text-primary)] leading-tight tracking-tight">
-            Flash<span className="bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent">Cards</span>
-          </h1>
-          <p className="text-[var(--text-secondary)] text-sm max-w-xl">
-            Aprenda conceitos e fórmulas essenciais dos vestibulares usando flashcards inteligentes. Deslize para a direita se já sabe o assunto ou para a esquerda para revisar depois!
-          </p>
+          <h1>Flashcards</h1>
+          <p className="gb-note">Deslize para a direita se souber a resposta ou para a esquerda para revisar.</p>
         </div>
         
         {/* Buttons & Global Level widget */}
@@ -651,7 +643,7 @@ export default function SkillSwipe() {
             {/* Header, Search Bar and Category Selector */}
             <div className="space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <h2 className="text-xl font-bold text-[var(--text-primary)]">Selecione uma Trilha de Estudos</h2>
+                <h2 className="text-xl font-bold text-[var(--text-primary)]">Baralhos</h2>
 
                 <div className="relative w-full md:w-80">
                   <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />

@@ -63,12 +63,13 @@ interface ResumoPlano {
 
 interface DynamicOnboardingModalProps {
   isOpen: boolean;
+  onDismiss?: () => void;
   onClose: (resumo?: ResumoPlano) => void;
   currentUser?: any;
 }
 
 export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
-  isOpen,
+  isOpen, onDismiss,
   onClose,
   currentUser
 }) => {
@@ -128,6 +129,12 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
     };
   }, [isOpen]);
 
+  React.useEffect(()=>{
+    if(!isOpen) return;
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape')onDismiss?.()};
+    document.addEventListener('keydown',key);
+    return ()=>document.removeEventListener('keydown',key);
+  },[isOpen,onDismiss]);
   if (!isOpen) return null;
 
   const perguntasDoPasso = perguntas.filter((p) => p.passo === passoAtual);
@@ -443,9 +450,10 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
 
   return (
     <div className="onb-overlay">
-      <div className="onb-card">
+      <div className="onb-card" role="dialog" aria-modal="true" aria-label="Metas de estudo">
         {/* HEADER */}
         <div className="onb-header">
+          <button type="button" className="gb-close" onClick={onDismiss}>Fechar</button>
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-blue-600/20 text-blue-400 flex items-center justify-center font-bold text-xs">
@@ -453,7 +461,7 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
               </div>
               <span className="onb-step-tag">
                 {resumoFinal
-                  ? 'Plano Calibrado'
+                  ? 'Resumo do plano'
                   : `Passo ${passoAtual} de ${totalPassos} • ${getStepTitle(passoAtual)}`}
               </span>
             </div>
@@ -484,10 +492,10 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
                 <CheckCircle2 size={30} />
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-[#FAFAFA] tracking-tight">
-                Seu Plano de Estudos está Pronto!
+                Seu plano de estudos
               </h2>
               <p className="text-xs sm:text-sm text-[#A3A3A3] max-w-md mx-auto leading-relaxed">
-                {resumoFinal.mensagem_motivacional}
+                Confira seus horários e as matérias que precisam de reforço.
               </p>
             </div>
 
@@ -576,7 +584,7 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
                 </div>
 
                 <p className="text-xs text-[#A3A3A3] leading-relaxed">
-                  Sua rotina semanal foi montada especificamente para o período de <strong>{planoSemanalGerado.periodoEstudo}</strong> com foco prioritário em <strong>{planoSemanalGerado.horarioPico}</strong>. Veja os primeiros blocos de Segunda-feira:
+                  Período de estudo: <strong>{planoSemanalGerado.periodoEstudo}</strong>. Veja os primeiros blocos de segunda-feira.
                 </p>
 
                 <div className="space-y-1.5 pt-1">
@@ -612,7 +620,7 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
                 }}
                 className="onb-btn onb-btn-primary w-full py-3.5 text-sm font-bold shadow-lg"
               >
-                Iniciar meu planejamento semanal agora
+                Ver minha semana
                 <ArrowRight size={16} />
               </button>
             </div>

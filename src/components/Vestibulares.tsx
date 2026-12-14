@@ -60,16 +60,8 @@ export default function Vestibulares({ onSelect, onStartQuiz }: { onSelect: (v: 
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 p-7 sm:p-9 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-light)]">
         <div className="max-w-3xl space-y-3">
-          <div className="inline-flex items-center gap-2 bg-[var(--bg-badge)] text-[var(--primary)] px-3.5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider border border-[var(--primary-border)]">
-            <BookOpen size={14} />
-            <span>Catálogo Completo de Provas</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--text-main)] tracking-tight">
-            Escolha seu Vestibular de Foco
-          </h1>
-          <p className="text-[var(--text-muted)] text-sm sm:text-base leading-relaxed">
-            Todas as bancas examinadoras estão liberadas com acesso ilimitado a simulados adaptativos, cadernos de questões reais e provas oficiais completas.
-          </p>
+          <h1>Vestibulares</h1>
+          <p className="gb-note">Escolha a prova que você quer resolver.</p>
         </div>
         
         <div className="bg-[var(--bg-hover)] p-5 px-6 rounded-2xl border border-[var(--border-light)] text-center shrink-0 flex items-center gap-4">

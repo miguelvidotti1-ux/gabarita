@@ -383,36 +383,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
         className="p-6 sm:p-8 md:p-10 rounded-3xl border border-[#10141d] shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-6"
       >
         <div className="space-y-3 max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2">
-            <div 
-              style={{ backgroundColor: '#1e3a8a' }}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-blue-500/30 text-xs font-bold uppercase tracking-wider"
-            >
-              <Sparkles size={14} style={{ color: '#b4c5ea' }} />
-              <span style={{ color: '#8ca8f9' }}>Tutor Inteligente de Estudos</span>
-            </div>
-            <div 
-              style={{ backgroundColor: '#1e3a8a' }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-blue-500/30 text-xs font-bold"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span style={{ color: '#02fe4a' }}>Online • Respostas Imediatas</span>
-            </div>
-          </div>
-
-          <h1 
-            style={{ color: '#6281cc' }}
-            className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight leading-tight"
-          >
-            Conversar com IA
-          </h1>
-
-          <p 
-            style={{ color: '#91a6c5' }}
-            className="text-sm sm:text-base leading-relaxed"
-          >
-            Tire dúvidas sobre todas as matérias, resolva questões passo a passo e receba orientações didáticas em tempo real para os vestibulares.
-          </p>
+          <h1>Tutor IA</h1>
         </div>
 
         {/* WIDGET LATERAL — SESSÕES ATIVAS */}
@@ -464,7 +435,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
                   style={{ color: '#7590d4' }}
                   className="text-base sm:text-lg font-black tracking-tight"
                 >
-                  Tutor IA • Assistente de Estudos
+                  Conversa
                 </h2>
                 <span 
                   style={{ backgroundColor: '#1e3a8a' }}

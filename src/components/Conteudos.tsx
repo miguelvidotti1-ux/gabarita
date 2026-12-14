@@ -416,10 +416,7 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
       >
         <div className="space-y-3.5 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-500/30 text-blue-700 dark:text-blue-400 text-xs font-bold uppercase tracking-wider">
-              <Target size={14} className="text-blue-600 dark:text-blue-400" />
-              <span>Análise Estatística 2026</span>
-            </div>
+
 
             <button 
               type="button"
@@ -428,24 +425,11 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-500/30 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
             >
               {loadingRecommendation ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              <span>Recomendação IA</span>
+              <span>Sugerir assuntos</span>
             </button>
           </div>
 
-          <h1 
-            className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black tracking-tight leading-tight"
-            style={{ color: '#688cff' }}
-          >
-            O que você{' '}
-            <span className="bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 bg-clip-text text-transparent">
-              realmente
-            </span>{' '}
-            precisa estudar
-          </h1>
-
-          <p className="text-sm sm:text-base text-slate-600 dark:text-zinc-300 max-w-xl leading-relaxed">
-            Mapeamos os conteúdos mais recorrentes do <strong className="font-bold text-slate-900 dark:text-white">{vestibular}</strong> para direcionar seu esforço onde ele traz mais resultado.
-          </p>
+          <h1>Matérias</h1>
         </div>
         
         {/* SEARCH BAR & SOCIAL PROOF */}
@@ -461,22 +445,7 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
             />
           </div>
 
-          <div className="flex items-center gap-3 px-1">
-            <div className="flex -space-x-2">
-              <div className="w-7 h-7 rounded-full border-2 border-white dark:border-[#15171C] bg-blue-100 dark:bg-blue-900/60 flex items-center justify-center text-blue-600 dark:text-blue-300 shadow-2xs">
-                <User size={13} />
-              </div>
-              <div className="w-7 h-7 rounded-full border-2 border-white dark:border-[#15171C] bg-indigo-100 dark:bg-indigo-900/60 flex items-center justify-center text-indigo-600 dark:text-indigo-300 shadow-2xs">
-                <User size={13} />
-              </div>
-              <div className="w-7 h-7 rounded-full border-2 border-white dark:border-[#15171C] bg-cyan-100 dark:bg-cyan-900/60 flex items-center justify-center text-cyan-600 dark:text-cyan-300 shadow-2xs">
-                <User size={13} />
-              </div>
-            </div>
-            <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">
-              Usado por +10k estudantes hoje
-            </p>
-          </div>
+
         </div>
       </div>
 
