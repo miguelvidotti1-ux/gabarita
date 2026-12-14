@@ -322,7 +322,7 @@ export default function SimuladorSisuView({
             )}
           </div>
           <h1 className="text-2xl sm:text-3xl font-display font-black text-[var(--text-main)] tracking-tight">
-            Simulador de Notas & Cotas Sisu
+            Simulador Sisu
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-muted)]">
             Pesos reais por curso, melhor média entre {EDICOES_VALIDAS.join(', ')}, dupla leitura (AC + Cota) e análise por IA.
@@ -333,7 +333,7 @@ export default function SimuladorSisuView({
           <div className="text-xs text-[var(--text-muted)] bg-[var(--bg-card)] px-4 py-2.5 rounded-2xl border border-[var(--border-light)] shrink-0">
             Fonte dos cortes:{' '}
             <strong className={fonteDados === 'oficial' ? 'text-emerald-500' : 'text-amber-500'}>
-              {fonteDados === 'oficial' ? 'Planilha oficial importada' : 'Dado ilustrativo de referência'}
+              {fonteDados === 'oficial' ? 'Planilha oficial importada' : 'Notas de corte ilustrativas. Não são resultados oficiais.'}
             </strong>
           </div>
         )}

@@ -27,6 +27,7 @@ import { Vestibular } from '../types';
 import { PlanejamentoSemanalService, PlanejamentoSemanalData } from '../services/planejamentoSemanalService';
 
 interface HomeViewProps {
+  firstName?: string;
   setActiveTab: (tab: string) => void;
   selectedVestibular: Vestibular;
   setSelectedVestibular: (v: Vestibular) => void;
@@ -95,7 +96,7 @@ const recentExamsData: RecentExam[] = [
   }
 ];
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = ({ firstName,
   setActiveTab,
   selectedVestibular,
   setSelectedVestibular
@@ -220,59 +221,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="space-y-8 font-sans pb-12">
-      {/* ===== HERO CARD ELEVADO ===== */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[var(--bg-card)] via-[var(--bg-card)] to-[#151D30] border border-[var(--border-light)] p-7 sm:p-9 shadow-2xl">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-        <div className="absolute bottom-0 left-1/3 w-64 h-64 bg-indigo-600/5 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--bg-badge)] border border-[var(--primary-border)] text-xs font-semibold text-[var(--primary)]">
-            <Sparkles size={14} className="animate-pulse text-[var(--primary)]" />
-            <span>Plataforma Completa de Preparação para Vestibulares</span>
-          </div>
-
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--text-main)] tracking-tight leading-tight">
-            Seu centro de estudos inteligente de alta performance
-          </h1>
-
-          <p className="text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
-            Pratique com mais de 18 anos de provas reais com gabaritos oficiais comentados, correção instantânea de redação por IA, flashcards de memorização espaçada e cronograma automatizado.
-          </p>
-
-          <div className="pt-2 flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => {
-                showToast('success', 'Iniciando simulado...');
-                setTimeout(() => setActiveTab('vestibulares'), 250);
-              }}
-              className="px-6 py-3.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-xl font-semibold text-sm inline-flex items-center gap-2 shadow-lg shadow-[var(--shadow-primary)] transition-all cursor-pointer hover:-translate-y-0.5 active:translate-y-0"
-            >
-              <span>Começar Simulado</span>
-              <ArrowRight size={16} />
-            </button>
-
-            <button
-              onClick={() => {
-                showToast('success', 'Modo prática ativado!');
-                setTimeout(() => setActiveTab('skillswipe'), 250);
-              }}
-              className="px-5 py-3.5 bg-[var(--bg-hover)] hover:bg-[var(--border-color)] text-[var(--text-main)] border border-[var(--border-light)] rounded-xl font-semibold text-sm inline-flex items-center gap-2 transition-all cursor-pointer hover:-translate-y-0.5"
-            >
-              <Layers size={16} className="text-cyan-400" />
-              <span>Praticar Flashcards</span>
-            </button>
-
-            <button
-              onClick={() => {
-                showToast('success', 'Abrindo laboratório de redação...');
-                setTimeout(() => setActiveTab('redacao'), 250);
-              }}
-              className="px-5 py-3.5 bg-[var(--bg-hover)] hover:bg-[var(--border-color)] text-[var(--text-main)] border border-[var(--border-light)] rounded-xl font-semibold text-sm inline-flex items-center gap-2 transition-all cursor-pointer hover:-translate-y-0.5"
-            >
-              <BrainCircuit size={16} className="text-purple-400" />
-              <span>Treinar Redação</span>
-            </button>
-          </div>
+      <section className="gb-today">
+        <p>{new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'})}</p>
+        <h1>{new Date().getHours()<12?'Bom dia':new Date().getHours()<18?'Boa tarde':'Boa noite'}{firstName ? ', '+firstName : ''}.</h1>
+        <div className="gb-actions">
+          <button onClick={()=>setActiveTab('treino')}>Treino rápido <ArrowRight size={16}/></button>
+          <button onClick={()=>setActiveTab('vestibulares')}>Fazer simulado</button>
+          <button onClick={()=>setActiveTab('skillswipe')}>Revisar flashcards</button>
+          <button onClick={()=>setActiveTab('redacao')}>Escrever redação</button>
+          <button onClick={()=>window.dispatchEvent(new CustomEvent('abrir-onboarding'))}>Definir metas</button>
         </div>
       </section>
 
@@ -283,7 +240,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
-                <span>Meu Planejamento Semanal</span>
+                <span>Minha semana</span>
                 {planoSemanal && (
                   <span className="text-xs font-semibold px-2.5 py-0.5 rounded-md bg-blue-500/15 border border-blue-500/30 text-blue-400">
                     {planoSemanal.periodoEstudo}

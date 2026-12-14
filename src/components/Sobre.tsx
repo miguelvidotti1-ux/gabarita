@@ -53,37 +53,8 @@ export default function Sobre() {
       
       {/* HERO SECTION */}
       <section className="text-center space-y-3 px-4">
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-badge)] border border-[var(--primary-border)] text-[var(--primary)] text-xs font-semibold"
-        >
-          <Sparkles size={14} className="text-[var(--primary)]" />
-          <span>Sobre a Plataforma VESTIBULARPRO</span>
-        </motion.div>
-
-        <motion.h1 
-          initial={{ opacity: 0, y: -5 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.05 }}
-          className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-[var(--text-main)]"
-        >
-          Transformando o Preparo para os{' '}
-          <span className="text-[var(--primary)]">
-            Vestibulares do Brasil
-          </span>
-        </motion.h1>
-
-        <motion.p 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.1 }}
-          className="text-sm sm:text-base text-[var(--text-muted)] max-w-2xl mx-auto leading-relaxed"
-        >
-          O VESTIBULARPRO nasceu com o propósito de unir tecnologia educacional de ponta, 
-          gamificação e rigor metodológico para oferecer a cada estudante uma preparação 
-          eficiente, inteligente e acessível.
-        </motion.p>
+        <h1>Sobre o Gabarita</h1>
+        <p className="gb-note">Aqui você pode resolver provas anteriores, revisar o que errou e planejar os próximos estudos.</p>
 
         <motion.div
           initial={{ opacity: 0, y: 5 }}
@@ -285,7 +256,7 @@ export default function Sobre() {
               </div>
 
               <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-                Idealizador e responsável pelo desenvolvimento técnico e pedagógico do VESTIBULARPRO. Dedicado a construir ferramentas educacionais intuitivas que ajudem estudantes a alcançarem seus objetivos acadêmicos com autonomia e confiança.
+                Idealizador e responsável pelo desenvolvimento técnico e pedagógico do Gabarita. Dedicado a construir ferramentas educacionais intuitivas que ajudem estudantes a alcançarem seus objetivos acadêmicos com autonomia e confiança.
               </p>
 
               <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs text-[var(--text-muted)] font-medium">
@@ -316,13 +287,13 @@ export default function Sobre() {
             Tem alguma sugestão ou feedback?
           </h3>
           <p className="text-xs text-blue-100 max-w-md">
-            Sua opinião é fundamental para continuarmos melhorando as ferramentas e simulados do VESTIBULARPRO.
+            Sua opinião é fundamental para continuarmos melhorando as ferramentas e simulados do Gabarita.
           </p>
         </div>
 
         <div className="shrink-0">
           <a
-            href="mailto:miguelvidotti1@gmail.com?subject=App%20Vestibular%20Pro%20%E2%80%93%20Feedback&body=Olá!%0A%0AMinha%20dúvida%2Ffeedback%20é%20sobre%3A%20%0A%0APágina%20do%20app%20onde%20estou%3A%20%0A"
+            href="mailto:miguelvidotti1@gmail.com?subject=Gabarita%20%E2%80%93%20Feedback&body=Olá!%0A%0AMinha%20dúvida%2Ffeedback%20é%20sobre%3A%20%0A%0APágina%20do%20app%20onde%20estou%3A%20%0A"
             className="px-4 py-2.5 bg-white text-indigo-700 hover:bg-blue-50 rounded-xl font-bold text-xs transition-all shadow-md active:scale-95 inline-flex items-center gap-2 cursor-pointer"
           >
             <MessageSquare size={14} />

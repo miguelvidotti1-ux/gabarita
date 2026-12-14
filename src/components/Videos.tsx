@@ -98,8 +98,8 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
     <div className="space-y-8 animate-in fade-in duration-500 pb-20">
       <div className="flex flex-col gap-6">
         <div className="text-center md:text-left space-y-2">
-          <h1 className="text-4xl font-black text-[var(--text-primary)]">Vídeo Hub</h1>
-          <p className="text-[var(--text-secondary)]">Explore nossa biblioteca de aulas preparatórias.</p>
+          <h1 className="text-4xl font-black text-[var(--text-primary)]">Videoaulas</h1>
+          <p className="text-[var(--text-secondary)]">Filtre as aulas por matéria ou vestibular.</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

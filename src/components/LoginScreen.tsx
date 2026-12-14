@@ -345,26 +345,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   return (
     <div className="relative min-h-screen bg-[#07090E] text-[#FAFAFA] font-sans antialiased selection:bg-blue-600 selection:text-white overflow-hidden flex flex-col justify-center">
       
-      {/* ATMOSPHERIC BACKGROUND ELEMENTS */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        {/* Top-left Blue Aurora Radial Glow */}
-        <div className="absolute -top-32 -left-32 w-[600px] h-[600px] bg-gradient-to-br from-blue-600/20 via-indigo-600/10 to-transparent rounded-full blur-[140px]" />
-        
-        {/* Center-right Sky Glow */}
-        <div className="absolute top-1/3 -right-40 w-[550px] h-[550px] bg-sky-500/10 rounded-full blur-[150px]" />
-        
-        {/* Bottom Ambient Glow */}
-        <div className="absolute -bottom-40 left-1/3 w-[500px] h-[500px] bg-indigo-950/30 rounded-full blur-[130px]" />
-        
-        {/* Geometric High-Tech Grid Texture */}
-        <div 
-          className="absolute inset-0 opacity-[0.03]"
-          style={{
-            backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)',
-            backgroundSize: '48px 48px'
-          }}
-        />
-      </div>
+
 
       <div className="relative z-10 w-full min-h-screen grid grid-cols-1 lg:grid-cols-12">
         
@@ -381,23 +362,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
             className="flex items-center justify-between mb-8"
           >
             <div className="flex items-center gap-3.5">
-              {/* 3D Black Squircle Badge with Graduation Cap */}
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-b from-[#1E293B] to-[#0A0E17] border border-blue-500/30 shadow-[0_0_24px_rgba(59,130,246,0.3)] flex items-center justify-center p-2.5 relative group">
-                <div className="absolute inset-0 rounded-2xl bg-blue-500/10 blur-sm group-hover:bg-blue-500/20 transition-all" />
-                <VestibularPro3DMark className="w-full h-full relative z-10" />
-              </div>
+              <span className="gb-mark" aria-hidden="true">g</span>
 
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xl font-bold tracking-tight text-[#FAFAFA]">
                     Gabarita
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-[10px] font-bold text-blue-400 tracking-wider">
-                    PRO 2026
-                  </span>
+
                 </div>
                 <p className="text-[11px] text-slate-400 font-medium">
-                  Preparação Inteligente para Vestibulares
+                  Preparação para vestibulares
                 </p>
               </div>
             </div>
@@ -747,7 +722,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
             {/* Headline */}
             <div>
               <h2 className="text-2xl xl:text-3xl font-extrabold text-white tracking-tight leading-snug">
-                Acompanhe sua evolução em tempo real
+                Exemplo de acompanhamento
               </h2>
               <p className="text-sm text-slate-400 mt-2.5 leading-relaxed">
                 Saiba exatamente onde está perdendo pontos. Dashboard inteligente com gráficos detalhados e recomendações personalizadas para sua preparação.
@@ -785,7 +760,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
 
                 <div>
                   <div className="flex justify-between text-[11px] font-semibold text-slate-300 mb-1">
-                    <span>Redação Nota 1000</span>
+                    <span>Redação</span>
                     <span className="text-indigo-400 font-bold">960 pts</span>
                   </div>
                   <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
@@ -901,7 +876,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     setVipKey(e.target.value.toUpperCase());
                     if (vipError) setVipError('');
                   }}
-                  placeholder="Ex.: ESC-2026 ou VIP-2026-VEST"
+                  placeholder="Código da escola"
                   autoComplete="off"
                   className="w-full py-3 px-4 bg-[#090D15] border border-white/15 focus:border-amber-400 rounded-xl text-white text-sm uppercase tracking-wider outline-none font-mono transition-all placeholder:text-slate-600"
                 />
@@ -912,7 +887,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                   </p>
                 )}
                 <p className="text-[11px] text-slate-500">
-                  Dica: Chaves ativas incluem <code className="text-amber-300">VIP-2026-VEST</code>, <code className="text-amber-300">MEDICINA-2026</code> e <code className="text-amber-300">ESC-2026</code>.
+                  Solicite o código à secretaria da sua escola.
                 </p>
               </div>
 

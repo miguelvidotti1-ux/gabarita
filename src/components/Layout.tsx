@@ -31,7 +31,7 @@ import {
   Zap
 } from 'lucide-react';
 import { auth, db } from '../firebase';
-import VestibularProLogo from './VestibularProLogo';
+import { Target, MessageCircle } from 'lucide-react';
 import { signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { useTheme } from '../hooks/useTheme';
@@ -49,12 +49,18 @@ interface LayoutProps {
 }
 
 export default function Layout({ children, activeTab, setActiveTab, user, onLogout }: LayoutProps) {
+  React.useLayoutEffect(() => {
+    const main = document.getElementById('gb-main');
+    main?.scrollTo(0,0);
+    window.scrollTo(0,0);
+    main?.focus({preventScroll:true});
+  }, [activeTab]);
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = React.useState(false);
   const [isConfigOpen, setIsConfigOpen] = React.useState(false);
   const [profileData, setProfileData] = React.useState<UserProfileData | null>(null);
   const [toasts, setToasts] = React.useState<ToastData[]>([]);
-  const { theme } = useTheme();
+  useTheme();
 
   const addToast = (type: 'success' | 'error', message: string) => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -83,8 +89,8 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
           if (snap.exists()) {
             const data = snap.data() as any;
             setProfileData((prev) => ({
-              displayName: data.displayName || prev?.displayName || user.displayName || 'Miguel Vidotti',
-              email: data.email || prev?.email || user.email || 'miguel@email.com',
+              displayName: data.displayName || prev?.displayName || user.displayName || 'Estudante',
+              email: data.email || prev?.email || user.email || '',
               bio: data.bio || prev?.bio || '',
               dailyGoalMinutes: data.dailyGoalMinutes || prev?.dailyGoalMinutes || 40,
               photoUrl: data.photoUrl || prev?.photoUrl || user.photoURL || null,
@@ -116,56 +122,36 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
       onClick?: () => void;
     }[];
   }[] = [
-    {
-      title: 'Principal',
-      items: [
-        { id: 'home', label: 'Início', icon: Home },
-        { id: 'dashboard', label: 'Meu Painel', icon: LayoutDashboard },
-        { id: 'treino', label: 'Treino Rápido', icon: Zap, isNew: true },
-        { id: 'agenda', label: 'Cronograma', icon: Calendar },
-        { id: 'vestibulares', label: 'Vestibulares', icon: GraduationCap },
-        { id: 'sisu', label: 'Simulador Sisu', icon: GraduationCap, isNew: true },
-        { id: 'gabaritos', label: 'Gabaritos', icon: CheckCircle },
-      ]
-    },
-    {
-      title: 'Análise',
-      items: [
-        { id: 'desempenho', label: 'Desempenho', icon: BarChart2, onClick: () => setActiveTab('dashboard') },
-        { id: 'relatorios', label: 'Relatórios', icon: PieChart, onClick: () => setActiveTab('dashboard') },
-      ]
-    },
-    {
-      title: 'Estudos & Módulos',
-      items: [
-        { id: 'skillswipe', label: 'FlashCards', icon: Layers },
-        { id: 'spotify', label: 'Músicas para Estudar', icon: Headphones },
-        { id: 'redacao', label: 'Redação IA', icon: FileText },
-        { id: 'conteudos', label: 'Matérias', icon: BookOpen },
-        { id: 'videos', label: 'Vídeo-Aulas', icon: Video },
-        { id: 'chat', label: 'Conversar com IA', icon: Sparkles },
-        { id: 'transcricao', label: 'Transcrever Áudio', icon: Mic },
-      ]
-    },
-    {
-      title: 'Conta & Plataforma',
-      items: [
-        { 
-          id: 'configuracoes', 
-          label: 'Configurações', 
-          icon: Settings,
-          onClick: () => setIsConfigOpen(true)
-        },
-        { 
-          id: 'onboarding', 
-          label: 'Diagnóstico & Metas', 
-          icon: Sparkles,
-          onClick: () => window.dispatchEvent(new CustomEvent('abrir-onboarding'))
-        },
-        { id: 'planos', label: 'Plano & Assinatura', icon: Crown },
-        { id: 'sobre', label: 'Sobre o App', icon: Info },
-      ]
-    }
+    { title: 'Hoje', items: [
+      { id: 'home', label: 'Início', icon: Home },
+      { id: 'agenda', label: 'Planejamento', icon: Calendar },
+      { id: 'dashboard', label: 'Resumo', icon: LayoutDashboard },
+      { id: 'desempenho', label: 'Desempenho', icon: BarChart2 },
+      { id: 'relatorios', label: 'Relatórios', icon: PieChart }
+    ] },
+    { title: 'Praticar', items: [
+      { id: 'treino', label: 'Treino Rápido', icon: Zap },
+      { id: 'vestibulares', label: 'Vestibulares', icon: GraduationCap },
+      { id: 'gabaritos', label: 'Gabaritos', icon: CheckCircle },
+      { id: 'redacao', label: 'Redação', icon: FileText }
+    ] },
+    { title: 'Estudar', items: [
+      { id: 'conteudos', label: 'Matérias', icon: BookOpen },
+      { id: 'videos', label: 'Videoaulas', icon: Video },
+      { id: 'skillswipe', label: 'Flashcards', icon: Layers }
+    ] },
+    { title: 'Ferramentas', items: [
+      { id: 'chat', label: 'Tutor IA', icon: MessageCircle },
+      { id: 'sisu', label: 'Simulador Sisu', icon: GraduationCap },
+      { id: 'transcricao', label: 'Transcrever Áudio', icon: Mic },
+      { id: 'spotify', label: 'Música e foco', icon: Headphones }
+    ] },
+    { title: 'Conta', items: [
+      { id: 'onboarding', label: 'Diagnóstico e metas', icon: Target, onClick: () => window.dispatchEvent(new CustomEvent('abrir-onboarding')) },
+      { id: 'configuracoes', label: 'Configurações', icon: Settings, onClick: () => setIsConfigOpen(true) },
+      { id: 'planos', label: 'Assinatura', icon: Crown },
+      { id: 'sobre', label: 'Sobre o Gabarita', icon: Info }
+    ] },
   ];
 
   // Close mobile drawer on Escape key and lock background scroll while open on mobile
@@ -200,8 +186,8 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
     }
   };
 
-  const displayName = profileData?.displayName || user?.displayName || 'Miguel Vidotti';
-  const displayRole = user?.role === 'admin' ? 'Administrador' : 'Assinante Gabarita';
+  const displayName = profileData?.displayName || user?.displayName || 'Estudante';
+  const displayRole = user?.role === 'admin' ? 'Administrador' : 'Estudante';
 
   const getInitials = () => {
     if (displayName) {
@@ -210,7 +196,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
       return displayName.substring(0, 2).toUpperCase();
     }
     if (user?.email) return user.email.substring(0, 2).toUpperCase();
-    return 'MV';
+    return 'G';
   };
 
   return (
@@ -225,7 +211,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
           }}
           className="flex items-center gap-2.5 min-h-[44px] cursor-pointer"
         >
-          <VestibularProLogo className="w-9 h-9 shrink-0" bgVariant={theme === 'dark' ? 'black' : 'primary'} />
+          <span className="gb-mark" aria-hidden="true">g</span>
           <span className="font-extrabold tracking-tight text-xl text-[var(--text-main)] whitespace-nowrap">Gabarita</span>
         </button>
         <div className="flex items-center gap-1.5">
@@ -272,7 +258,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
             }}
             className="flex items-center gap-2.5 min-h-[44px] md:min-h-0 cursor-pointer"
           >
-            <VestibularProLogo className="w-9 h-9 shrink-0" bgVariant={theme === 'dark' ? 'black' : 'primary'} />
+            <span className="gb-mark" aria-hidden="true">g</span>
             <span className="font-extrabold tracking-tight text-xl text-[var(--text-main)] whitespace-nowrap">Gabarita</span>
           </button>
           <div className="hidden md:block">
@@ -302,12 +288,16 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
                 {section.items.map((item) => {
                   const isActive = activeTab === item.id;
                   const Icon = item.icon;
-                  const isAgenda = item.id === 'agenda';
+                  
                   return (
-                    <div key={item.id} className="space-y-1">
-                      <button
+                    <div key={item.id} className="space-y-1" data-current={isActive}>
+                      <button aria-current={isActive ? "page" : undefined}
                         type="button"
                         onClick={() => {
+                          if (isActive) {
+                            document.getElementById('gb-main')?.scrollTo(0,0);
+                            window.scrollTo(0,0);
+                          }
                           if (item.onClick) {
                             item.onClick();
                           } else {
@@ -330,24 +320,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
                           </span>
                         ) : null}
                       </button>
-                      {isAgenda && (
-                        <div className="pl-6 pr-1">
-                          <button
-                            id="btn-abrir-cronograma-menu"
-                            type="button"
-                            onClick={() => {
-                              setActiveTab('agenda');
-                              window.dispatchEvent(new CustomEvent('abrir-cronograma-macro'));
-                              setIsMenuOpen(false);
-                            }}
-                            className="w-full flex items-center gap-2 px-3 py-2 md:py-1.5 min-h-[40px] md:min-h-0 rounded-lg text-xs font-semibold bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 hover:text-blue-300 border border-blue-500/20 transition-all cursor-pointer text-left"
-                            title="Abrir Meu Cronograma & Planejamento"
-                          >
-                            <Sparkles size={12} className="text-blue-400 shrink-0" />
-                            <span className="truncate">Meu Cronograma & Planejamento</span>
-                          </button>
-                        </div>
-                      )}
+
                     </div>
                   );
                 })}
@@ -440,7 +413,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
       </aside>
 
       {/* Main Content */}
-      <main 
+      <main data-page={activeTab} id="gb-main" tabIndex={-1} 
         className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-10 overflow-y-auto bg-[var(--bg-main)]"
       >
         <motion.div

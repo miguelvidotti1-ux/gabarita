@@ -73,6 +73,7 @@ interface EssayHistoryItem {
 }
 
 interface DashboardProps {
+  page?: string;
   selectedVestibular?: string;
   onOpenSisu?: () => void;
   onOpenTreino?: () => void;
@@ -99,7 +100,7 @@ export default function Dashboard(props: DashboardProps) {
   );
 }
 
-function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: DashboardProps) {
+function DashboardInner({ page = 'dashboard', selectedVestibular, onOpenSisu, onOpenTreino }: DashboardProps) {
   const { filtroGlobal } = useGraficos();
   const [studyPlan, setStudyPlan] = useState<StudyPlan[]>([]);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
@@ -408,8 +409,8 @@ function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: Dashbo
     <div className="space-y-10">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h1 className="text-3xl font-display font-black text-[var(--text-main)]">Seu Painel</h1>
-          <p className="text-[var(--text-muted)]">Acompanhe seu desempenho acadêmico.</p>
+          <h1>{page === 'desempenho' ? 'Desempenho' : page === 'relatorios' ? 'Relatórios' : 'Resumo'}</h1>
+          <p className="text-[var(--text-muted)]">{page === 'desempenho' ? 'Compare seus resultados por disciplina.' : page === 'relatorios' ? 'Consulte seus simulados e redações.' : 'Confira o que estudar hoje.'}</p>
         </div>
         <div className="flex gap-3 flex-wrap">
           {levelStatus && (
@@ -458,6 +459,7 @@ function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: Dashbo
         ))}
       </div>
 
+      {page === 'dashboard' && <>
       {/* Cards rápidos: Treino de hoje + Simulador Sisu */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div className="p-6 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-light)] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -801,11 +803,13 @@ function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: Dashbo
         </div>
       </div>
 
+      </>}
+      {page === 'desempenho' && <>
       {/* Barra de Filtros Globais dos Gráficos com SeletorFiltros */}
       <div className="bg-[var(--bg-card)] text-[var(--text-main)] p-5 rounded-2xl border border-[var(--border-light)] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h3 className="text-lg font-black text-[var(--text-main)]">Painel Analítico de Gráficos</h3>
+            <h3 className="text-lg font-black text-[var(--text-main)]">Filtrar por disciplina</h3>
             <span className="text-[10px] uppercase font-bold tracking-wider px-2.5 py-0.5 rounded-full bg-blue-500/10 text-[var(--primary)] border border-blue-500/20">
               Filtro Global
             </span>
@@ -988,14 +992,16 @@ function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: Dashbo
 
         {/* Ranking de Desempenho */}
         <RankingDeDesempenho
-          currentUserScore={stats.accuracyRate || 88}
-          currentUserResolvedCount={stats.resolvedQuestions || 420}
-          currentUserAccuracy={stats.accuracyRate || 88}
-          currentUserStreak={levelStatus?.global?.streak || 7}
+          currentUserScore={stats.accuracyRate ?? 0}
+          currentUserResolvedCount={stats.resolvedQuestions ?? 0}
+          currentUserAccuracy={stats.accuracyRate ?? 0}
+          currentUserStreak={levelStatus?.global?.streak ?? 0}
           currentUserVestibular={selectedVestibular || 'ENEM'}
         />
       </div>
 
+      </>}
+      {page === 'relatorios' && <>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <div className="bg-[var(--bg-card)] text-[var(--text-main)] p-8 rounded-2xl border border-[var(--border-light)] shadow-sm">
           <h3 className="text-xl font-bold text-[var(--text-main)] mb-6">Histórico de Simulados</h3>
@@ -1054,6 +1060,7 @@ function DashboardInner({ selectedVestibular, onOpenSisu, onOpenTreino }: Dashbo
         </div>
       </div>
 
+      </>} 
       {/* Modal de Detalhes da Redação */}
       <AnimatePresence>
         {selectedEssay && (

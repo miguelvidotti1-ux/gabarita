@@ -22,7 +22,7 @@ export interface PesquisaPergunta {
 
 export const PESQUISA_PERGUNTAS: PesquisaPergunta[] = [
   { id: 'nome', tipo: 'texto', obrigatoria: true, pergunta: 'Seu nome completo' },
-  { id: 'email', tipo: 'texto', obrigatoria: true, pergunta: 'Seu melhor e-mail' },
+  { id: 'email', tipo: 'texto', obrigatoria: true, pergunta: 'Seu e-mail' },
   { id: 'whatsapp', tipo: 'texto', obrigatoria: true, pergunta: 'Seu WhatsApp (com DDD)' },
   { 
     id: 'prova', 
@@ -82,7 +82,7 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
   onClose, 
   onSuccess,
   onJaTenhoConta,
-  obrigatorio = true
+  obrigatorio = false
 }) => {
   const [respostas, setRespostas] = useState<Record<string, any>>({});
   const [erro, setErro] = useState<string | null>(null);
@@ -209,10 +209,11 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-blue-500/15 text-blue-400 border border-blue-500/30">
               <Sparkles size={11} className="text-blue-400" />
-              Diagnóstico Obrigatório de Entrada
+              Perfil de estudos
             </span>
           </div>
 
+          {!obrigatorio && <button type="button" onClick={onClose}>Fechar</button>}
           {onJaTenhoConta && (
             <button
               type="button"
@@ -241,7 +242,7 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
         </div>
 
         <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
-          Preenchimento obrigatório para novos vestibulandos. Se você já assina ou possui login, clique em <strong className="text-blue-400">"Já tenho uma conta"</strong> acima.
+          Você pode explorar a plataforma sem responder ao questionário.
         </p>
 
         {/* Alerta de Erro */}

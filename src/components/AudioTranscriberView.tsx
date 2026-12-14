@@ -72,17 +72,12 @@ export default function AudioTranscriberView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 font-mono">
-              gemini-3.5-transcribe
-            </span>
-            <span className="text-xs text-slate-400 dark:text-zinc-500">IA de Áudio & Fala</span>
-          </div>
+
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-main)] tracking-tight">
-            Transcrição de Áudio por Microfone
+            Transcrever áudio
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-            Grave suas falas, raciocínios, argumentos de redação ou dúvidas em voz alta com transcrição instantânea via IA.
+            Grave uma explicação, um argumento ou uma dúvida.
           </p>
         </div>
       </div>
@@ -146,8 +141,8 @@ export default function AudioTranscriberView({
               rows={8}
               value={currentText}
               onChange={(e) => setCurrentText(e.target.value)}
-              placeholder="Grave seu áudio pelo botão acima ou fale pelo microfone. O texto transcrito pelo modelo gemini-3.5-transcribe aparecerá aqui..."
-              style={{ color: '#000000', backgroundColor: '#ffffff' }}
+              placeholder="Sua transcrição aparecerá aqui. Você pode revisar o texto antes de salvar."
+              style={{ color: 'var(--text-main)', backgroundColor: 'var(--bg-main)' }}
               className="w-full p-5 rounded-2xl border border-[var(--border-light)] text-sm sm:text-base outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none leading-relaxed placeholder:text-slate-400 font-medium"
             />
           </div>
@@ -214,7 +209,7 @@ export default function AudioTranscriberView({
               {savedNotes.map((note) => (
                 <div
                   key={note.id}
-                  className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2 group shadow-2xs"
+                  className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-light)] space-y-2 group shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span className="flex items-center gap-1 font-medium">
@@ -232,7 +227,7 @@ export default function AudioTranscriberView({
                       </button>
                     </div>
                   </div>
-                  <p style={{ color: '#000000' }} className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-medium">
+                  <p style={{ color: 'var(--text-main)' }} className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-medium">
                     {note.text}
                   </p>
                   <div className="flex justify-end gap-2 pt-1">

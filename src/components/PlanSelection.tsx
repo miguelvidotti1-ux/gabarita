@@ -185,10 +185,10 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'cartao' | 'pix' | 'boleto'>('cartao');
   
   // Payment Form Fields
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [cardName, setCardName] = useState(userName || 'ESTUDANTE GABARITA');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvv, setCardCvv] = useState('123');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardName, setCardName] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
 
   // UI States
   const [loading, setLoading] = useState(false);
@@ -508,16 +508,8 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
         <div className="px-6 py-7 sm:px-10 sm:py-8 border-b border-[var(--border-light)] bg-gradient-to-r from-blue-950/20 via-transparent to-transparent">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 border border-amber-500/25 rounded-full text-xs font-semibold text-amber-400">
-                <Crown size={14} className="text-amber-400" />
-                <span>Gestão de Assinatura Gabarita</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-main)] tracking-tight">
-                Planos & Assinatura
-              </h1>
-              <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-xl">
-                Acesso completo a mais de 18 anos de simulados com cronômetro oficial, gabaritos comentados e correção de redação com IA.
-              </p>
+              <h1>Assinatura</h1>
+              <p className="gb-note">Confira os benefícios e compare os períodos de acesso.</p>
             </div>
 
             {userName && (
@@ -602,10 +594,10 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                   <div className="p-4 rounded-xl bg-[var(--bg-hover)] border border-[var(--border-light)] shadow-xs transition-all hover:border-blue-500/30">
                     <div className="text-[11px] font-medium text-[var(--text-muted)] flex items-center gap-1.5 mb-1.5">
                       <Calendar size={14} className="text-blue-400" />
-                      <span>Próxima renovação</span>
+                      <span>Prazo do plano</span>
                     </div>
                     <div className="text-sm font-bold text-white">
-                      {calculateNextBillingDate(activePlanObj.id)}
+                      {activePlanObj.id === "mensal" ? "30 dias" : activePlanObj.id === "trimestral" ? "90 dias" : activePlanObj.id === "semestral" ? "180 dias" : "365 dias"}
                     </div>
                   </div>
 
@@ -616,10 +608,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                       <span>Forma de pagamento</span>
                     </div>
                     <div className="text-sm font-bold text-white flex items-center gap-2">
-                      <span>Cartão •••• 4242</span>
-                      <span className="text-[10px] bg-blue-500/15 border border-blue-500/30 text-blue-400 font-bold px-2 py-0.5 rounded-md">
-                        Principal
-                      </span>
+                      <span>Consulte o comprovante</span>
                     </div>
                   </div>
 
@@ -630,7 +619,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                       <span>Status da renovação</span>
                     </div>
                     <div className="text-sm font-bold text-emerald-400">
-                      Renovação Automática
+                      Confirme com o provedor
                     </div>
                   </div>
 
@@ -1280,7 +1269,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                 <span className="font-bold text-white">R$&nbsp;{selectedPlanForMigration.price.toFixed(2).replace('.', ',')}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">Próxima renovação</span>
+                <span className="text-[var(--text-muted)]">Prazo do plano</span>
                 <span className="font-bold text-white">{calculateNextBillingDate(selectedPlanForMigration.id)}</span>
               </div>
             </div>
@@ -1322,7 +1311,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                       Cancelar Assinatura?
                     </h3>
                     <p className="text-xs text-[var(--text-muted)] mt-1.5 leading-relaxed">
-                      Seu plano atual continuará ativo até <span className="font-semibold text-white">{calculateNextBillingDate(activePlanObj.id)}</span>. Após essa data, sua assinatura será encerrada e o acesso ficará suspenso até a renovação.
+                      Consulte no comprovante a data de término do período já pago.
                     </p>
                   </div>
 

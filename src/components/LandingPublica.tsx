@@ -132,16 +132,6 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
   const [vipCodigo, setVipCodigo] = useState('');
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Exibe o questionário obrigatório logo na abertura se o usuário ainda não o concluiu e não está autenticado
-  useEffect(() => {
-    try {
-      const concluido = localStorage.getItem('gabarita_questionario_concluido') === 'true';
-      const autenticado = localStorage.getItem('vestibularpro_authenticated') === 'true';
-      if (!concluido && !autenticado) {
-        setShowPesquisaModal(true);
-      }
-    } catch (_) {}
-  }, []);
 
   // Interactive Hero Preview Tab
   const [activePreviewTab, setActivePreviewTab] = useState<'redacao' | 'chat' | 'tri' | 'spotify'>('redacao');
@@ -402,12 +392,12 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             className="flex items-center gap-3 cursor-pointer group"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-[#2563EB] text-white flex items-center justify-center font-black text-lg shadow-lg shadow-blue-900/30 group-hover:scale-105 transition-transform border border-blue-400/30">
+            <div className="gb-mark" aria-hidden="true">
               g
             </div>
             <div className="flex flex-col">
               <span className="text-xl font-black tracking-tight text-white flex items-center">
-                gabarita<span className="text-blue-500">.</span>
+                Gabarita
               </span>
               <span className="text-[10px] text-slate-400 font-medium -mt-1 hidden sm:block">
                 Treine como a banca corrige
@@ -464,64 +454,18 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       ========================================================================= */}
       <section className="relative z-10 pt-12 sm:pt-20 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
         {/* Top Floating Badge */}
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-[11px] sm:text-xs font-semibold mb-6 shadow-sm backdrop-blur-md animate-fade-in">
-          <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-          <span>Matriz Oficial Atualizada · ENEM, FUVEST, UNICAMP & UNESP 2026</span>
-        </div>
+        <h1 className="gb-intro">Pratique com provas anteriores. <br/>Entenda seus erros.</h1>
+        <p className="mt-5 text-slate-300">Resolva questões, revise sua redação e organize a semana de estudos.</p>
 
-        {/* Impactful Editorial Headline */}
-        <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.08] max-w-4xl mx-auto">
-          Treine exatamente como<br />
-          <span className="bg-gradient-to-r from-blue-400 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
-            a banca oficial corrige.
-          </span>
-        </h1>
-
-        {/* Clear Subtitle */}
-        <p className="mt-6 text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-          Redação corrigida competência por competência, IA de vestibular 24h, simulados com régua TRI calibrada e ambiente sonoro com letras sincronizadas.
-        </p>
-
-        {/* CTA Buttons */}
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5 max-w-md mx-auto">
-          <button 
-            type="button"
-            onClick={() => handleOpenCheckout('semestral')}
-            className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-gradient-to-r from-[#1E3A8A] via-[#2563EB] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] text-white text-sm font-bold shadow-xl shadow-blue-600/25 border border-blue-400/40 transition-all transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Sparkles size={16} className="text-sky-300" />
-            <span>Começar Agora — Plano Semestral</span>
-          </button>
-
-          <a 
-            href="#planos"
-            className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#10141D] hover:bg-[#1A2130] text-slate-300 hover:text-white text-sm font-semibold border border-[#1E2534] hover:border-slate-500/50 transition-all flex items-center justify-center gap-1.5"
-          >
-            <span>Ver todos os 4 planos</span>
-            <ChevronDown size={14} />
-          </a>
-        </div>
-
-        {/* Trust Badges Bar */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-4 sm:gap-7 text-[11px] sm:text-xs text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <Lock size={13} className="text-emerald-400" />
-            <span>Ambiente Seguro SSL 256-bit</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Zap size={13} className="text-blue-400" />
-            <span>Liberação Imediata no PIX</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <ShieldCheck size={13} className="text-indigo-400" />
-            <span>Conforme Diretrizes LGPD</span>
-          </div>
+        <div className="gb-actions justify-center">
+          <a href="#como-funciona">Ver demonstração</a>
+          <a href="#planos">Comparar planos</a>
         </div>
 
         {/* =========================================================================
             INTERACTIVE PREVIEW SHOWCASE (CorrigeBot, VestBot, TRI, Spotify)
         ========================================================================= */}
-        <div className="mt-14 max-w-5xl mx-auto bg-[#10141D] border border-[#1E2534] rounded-2xl shadow-2xl p-4 sm:p-7 text-left">
+        <div id="como-funciona" className="scroll-mt-24 mt-14 max-w-5xl mx-auto bg-[#10141D] border border-[#1E2534] rounded-2xl shadow-2xl p-4 sm:p-7 text-left">
           {/* Tab Switcher */}
           <div className="flex items-center gap-1.5 sm:gap-2 pb-4 border-b border-[#1E2534] overflow-x-auto no-scrollbar">
             <button
@@ -583,7 +527,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <div className="pt-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0A0D14] p-3.5 rounded-xl border border-[#1E2534]">
                 <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">Simulação Oficial ENEM</span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">EXEMPLO DE CORREÇÃO</span>
                   <h4 className="text-sm font-bold text-white">Tema: Desafios para a valorização de comunidades tradicionais</h4>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -732,9 +676,9 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       ========================================================================= */}
       <section id="recursos" className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
         <div className="text-center max-w-3xl mx-auto mb-14">
-          <h2 className="text-xs font-bold uppercase tracking-widest text-blue-400 mb-2">Ecossistema Completo</h2>
+          <h2 className="text-xs font-bold uppercase tracking-widest text-blue-400 mb-2">Recursos</h2>
           <h3 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            Tudo o que você precisa para a aprovação.
+            Como estudar no Gabarita
           </h3>
           <p className="text-sm sm:text-base text-slate-400 mt-3">
             Ferramentas calibradas por professores especialistas para substituir o estudo genérico pelo método de alto rendimento.
@@ -782,9 +726,9 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center font-bold group-hover:scale-110 transition-transform">
                 <Target size={20} />
               </div>
-              <h4 className="text-base font-bold text-white">Diagnóstico TRI Real</h4>
+              <h4 className="text-base font-bold text-white">Estimativa de desempenho</h4>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Descubra sua nota real calculada pela Teoria de Resposta ao Item. Pare de perder pontos preciosos por inconsistência pedagógica.
+                Consulte sua nota estimada calculada pela Teoria de Resposta ao Item. Pare de perder pontos preciosos por inconsistência pedagógica.
               </p>
             </div>
             <div className="pt-4 text-[11px] font-semibold text-sky-400 flex items-center gap-1">
@@ -822,7 +766,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <span>Investimento Sem Surpresas</span>
           </div>
           <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
-            Escolha o plano ideal para a sua jornada.
+            Compare os planos
           </h2>
           <p className="text-sm sm:text-base text-slate-400 mt-3">
             Acesso ilimitado a todas as ferramentas. Liberação instantânea no PIX ou parcelamento no Cartão via Mercado Pago.
@@ -844,7 +788,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                   <span className="text-3xl sm:text-4xl font-extrabold text-white">{PLANOS_CONFIG.mensal.formattedPrice}</span>
                   <span className="text-xs text-slate-400">/mês</span>
                 </div>
-                <div className="text-[11px] text-slate-500 mt-1">Cobrança única de {PLANOS_CONFIG.mensal.formattedPrice}</div>
+                <div className="text-[11px] text-slate-500 mt-1">Total por 30 dias: {PLANOS_CONFIG.mensal.formattedPrice}</div>
               </div>
 
               <div className="pt-4 border-t border-[#1E2534] space-y-2.5 text-xs text-slate-300">
@@ -1616,7 +1560,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       {/* QUESTIONÁRIO DIAGNÓSTICO OBRIGATÓRIO (Com botão 'Já tenho uma conta') */}
       <PesquisaModal 
         isOpen={showPesquisaModal} 
-        obrigatorio={true}
+        obrigatorio={false}
         onClose={() => setShowPesquisaModal(false)}
         onJaTenhoConta={() => {
           setShowPesquisaModal(false);

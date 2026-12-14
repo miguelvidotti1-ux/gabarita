@@ -520,18 +520,8 @@ export default function CronogramaVestibulares({ onNavegarParaAba }: CronogramaV
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-xs font-bold text-blue-400">
-              <CalendarIcon size={14} className="text-blue-400" />
-              <span>CALENDÁRIO & CRONOGRAMA OFICIAL 2026</span>
-            </div>
-
-            <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
-              Cronograma & Agenda de Vestibulares
-            </h1>
-
-            <p className="text-xs sm:text-sm text-[#A3A3A3] leading-relaxed max-w-xl">
-              Monitore todas as datas de provas em contagem regressiva, cadastre seus locais de exame e organize sua grade de estudos sincronizada com inteligência artificial.
-            </p>
+            <h1>Planejamento</h1>
+          <p className="gb-note">Confira sua semana e as próximas provas.</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -549,7 +539,7 @@ export default function CronogramaVestibulares({ onNavegarParaAba }: CronogramaV
               className="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 transition-all cursor-pointer shadow-lg shadow-blue-600/25 active:scale-95 border border-white/10"
             >
               <Sparkles size={15} />
-              <span>Meu Cronograma & Planejamento</span>
+              <span>Minha semana</span>
             </button>
           </div>
         </div>
@@ -582,7 +572,7 @@ export default function CronogramaVestibulares({ onNavegarParaAba }: CronogramaV
                     {absoluteNextEvent.name}
                   </h3>
                   <p className="text-xs text-[#A3A3A3] mt-1">
-                    Data: <strong className="text-white font-mono">{new Date(absoluteNextEvent.date).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</strong> às <strong className="text-white font-mono">{new Date(absoluteNextEvent.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</strong>
+                    Data: <strong className="text-white font-mono">{new Date(absoluteNextEvent.date).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</strong> às <strong className="text-white font-mono">{new Date(absoluteNextEvent.date).toLocaleTimeString('pt-BR', { hour12: false, hour: '2-digit', minute: '2-digit' })}</strong>
                   </p>
                 </div>
               </div>
@@ -761,10 +751,10 @@ export default function CronogramaVestibulares({ onNavegarParaAba }: CronogramaV
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
                   : "text-[#A3A3A3] hover:text-white hover:bg-[#151A24]"
               }`}
-              title="Acessar Meu Cronograma & Planejamento Semanal (IA)"
+              title="Acessar Minha semana (IA)"
             >
               <Sparkles size={14} className={activeView === "weekly" ? "text-white animate-pulse" : "text-blue-400"} />
-              <span>Meu Cronograma & Planejamento (IA)</span>
+              <span>Minha semana (IA)</span>
             </button>
 
             <button
@@ -1283,7 +1273,7 @@ export default function CronogramaVestibulares({ onNavegarParaAba }: CronogramaV
                       {selectedEvent.institution}
                     </span>
                     <span className="text-xs text-[#737373]">
-                      {new Date(selectedEvent.date).toLocaleDateString('pt-BR')} às {new Date(selectedEvent.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(selectedEvent.date).toLocaleDateString('pt-BR')} às {new Date(selectedEvent.date).toLocaleTimeString('pt-BR', { hour12: false, hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
                   <h3 className="text-xl font-black text-white mt-1">{selectedEvent.name}</h3>
