@@ -21,18 +21,15 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_jwt_extended import (JWTManager, jwt_required,
                                 create_access_token, get_jwt_identity)
 
+from werkzeug.security import generate_password_hash, check_password_hash
+
 # ============================================================
 # BLOCO 7.1 — CONFIGURAÇÃO SEGURA
 # ============================================================
 
 def _jwt_secret():
-    """Gera e persiste um secret aleatório se não houver variável de ambiente."""
-    f = pathlib.Path('.jwt_secret')
-    if f.exists():
-        return f.read_text()
-    s = secrets.token_hex(32)
-    f.write_text(s)
-    return s
+    """Usa variável de ambiente ou chave efêmera em memória (não gravar no workspace)."""
+    return secrets.token_hex(32)
 
 app = Flask(__name__)
 app.config.update(
@@ -45,10 +42,10 @@ app.config.update(
 MP_ACCESS_TOKEN = os.environ.get('MP_ACCESS_TOKEN', '')   # vem do .env
 APP_URL = os.environ.get('APP_URL', 'https://gabarita.ai.studio')
 
-SPOTIFY_CLIENT_ID     = os.environ.get('SPOTIFY_CLIENT_ID', 'cole-o-client-id-do-seu-app-spotify')
-SPOTIFY_CLIENT_SECRET = os.environ.get('SPOTIFY_CLIENT_SECRET', 'M25032010@')
+SPOTIFY_CLIENT_ID     = os.environ.get('SPOTIFY_CLIENT_ID', '')
+SPOTIFY_CLIENT_SECRET = os.environ.get('SPOTIFY_CLIENT_SECRET', '')
 SPOTIFY_REDIRECT_URI  = os.environ.get('SPOTIFY_REDIRECT_URI', APP_URL + '/api/spotify/callback')
-GEMINI_KEY            = os.environ.get('GEMINI_API_KEY', 'AQ.Ab8RN6KswUxiS3jRLTwp1HHFOBhs8dHBH65nhJBZeSPDGEwq4A')
+GEMINI_KEY            = os.environ.get('GEMINI_API_KEY', '')
 
 # Escopo mínimo para o recurso de letra sincronizada
 SPOTIFY_SCOPE = 'user-read-currently-playing user-read-playback-state'
@@ -218,11 +215,13 @@ def spotify_callback():
                          expira_em=datetime.utcnow() + timedelta(seconds=d.get('expires_in', 3600)))
         db.session.add(t)
     db.session.commit()
-    # Página simples que fecha o popup e avisa o app
-    return render_template_string(
-        '<script>window.opener.postMessage("spotify-ok","*");'
-        'document.body.innerHTML="<p style=\'font-family:sans-serif;text-align:center;'
-        'padding:40px\'>✅ Spotify conectado! Pode fechar esta janela.</p>";</script>')
+    target_origin = _json.dumps(APP_URL.rstrip('/'))
+    return (
+        '<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:40px">'
+        '<p>Spotify conectado! Pode fechar esta janela.</p>'
+        f'<script>if(window.opener){{window.opener.postMessage("spotify-ok",{target_origin});}}</script>'
+        '</body></html>'
+    )
 
 
 @app.route('/api/spotify/desconectar', methods=['POST'])
@@ -543,12 +542,12 @@ def registrar():
     email = (d.get('email') or '').strip().lower()
     nome = (d.get('nome') or '').strip()
     senha = d.get('senha') or ''
-    if not email or not nome or len(senha) < 6:
-        return jsonify({'erro': 'Preencha nome, e-mail e senha (mín. 6 caracteres)'}), 400
+    if not email or not nome or len(senha) < 8:
+        return jsonify({'erro': 'Preencha nome, e-mail e senha (mín. 8 caracteres)'}), 400
     if Usuario.query.filter_by(email=email).first():
         return jsonify({'erro': 'E-mail já cadastrado'}), 409
     u = Usuario(email=email, nome=nome,
-                senha_hash=secrets.token_hex(16) + senha)  # troque por bcrypt em produção
+                senha_hash=generate_password_hash(senha))
     db.session.add(u)
     db.session.commit()
     return jsonify({'token': create_access_token(identity=str(u.id)), 'nome': u.nome})
@@ -560,7 +559,7 @@ def login():
     email = (d.get('email') or '').strip().lower()
     senha = d.get('senha') or ''
     u = Usuario.query.filter_by(email=email).first()
-    if not u or not u.senha_hash.endswith(senha):
+    if not u or not check_password_hash(u.senha_hash, senha):
         return jsonify({'erro': 'E-mail ou senha incorretos'}), 401
     return jsonify({'token': create_access_token(identity=str(u.id)), 'nome': u.nome})
 

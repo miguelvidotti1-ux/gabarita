@@ -4,8 +4,8 @@
  */
 
 import * as React from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider, User } from 'firebase/auth';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth, db } from './firebase';
 import { doc, getDoc, setDoc, getDocFromServer } from 'firebase/firestore';
 import { Vestibular } from './types';
 import Layout from './components/Layout';
@@ -39,26 +39,16 @@ import AudioTranscriberView from './components/AudioTranscriberView';
 import FloatingSupport from './components/FloatingSupport';
 import DynamicOnboardingModal from './components/DynamicOnboardingModal';
 import PesquisaModal from './components/PesquisaModal';
+import CookieConsentBanner from './components/CookieConsentBanner';
+import PrivacyPolicyModal from './components/PrivacyPolicyModal';
+import { authFetch, setInMemoryAuthToken } from './utils/authFetch';
 
 const SimuladorSisuView = React.lazy(() => import('./features/sisu/SimuladorSisuView'));
 const TreinoRapidoView = React.lazy(() => import('./features/treino/TreinoRapidoView'));
 
 export default function App() {
   const isOnline = useOnlineStatus();
-  const [user, setUser] = React.useState<User | any | null>(() => {
-    try {
-      const isAuth = localStorage.getItem('vestibularpro_authenticated') === 'true';
-      if (isAuth) {
-        const saved = localStorage.getItem('vestibularpro_session_user');
-        if (saved) {
-          return JSON.parse(saved);
-        }
-      }
-    } catch (e) {
-      console.error("Error restoring session:", e);
-    }
-    return null;
-  });
+  const [user, setUser] = React.useState<User | any | null>(null);
   const [activeTab, setActiveTab] = React.useState(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -69,12 +59,13 @@ export default function App() {
     return 'home';
   });
   const [selectedVestibular, setSelectedVestibular] = React.useState<Vestibular>(Vestibular.ENEM);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
   const [quizQuestions, setQuizQuestions] = React.useState<Question[]>([]);
   const [isFullExam, setIsFullExam] = React.useState(false);
   const [quizTimeLimit, setQuizTimeLimit] = React.useState<number | undefined>(undefined);
   const [showOnboarding, setShowOnboarding] = React.useState(false);
   const [showPesquisa, setShowPesquisa] = React.useState(false);
+  const [showPrivacy, setShowPrivacy] = React.useState(false);
   const [showLogin, setShowLogin] = React.useState(false);
   const [selectedPlanForCheckout, setSelectedPlanForCheckout] = React.useState<'mensal' | 'trimestral' | 'semestral' | 'anual'>('semestral');
   const [vestbotPrompt, setVestbotPrompt] = React.useState<string | null>(null);
@@ -138,7 +129,7 @@ export default function App() {
               await setDoc(userRef, {
                 uid: currentUser.uid,
                 email: currentUser.email,
-                displayName: currentUser.displayName,
+                displayName: currentUser.displayName || 'Estudante',
                 role: 'user',
                 createdAt: new Date().toISOString()
               });
@@ -146,16 +137,37 @@ export default function App() {
           } catch (error) {
             console.warn("User doc sync note:", error);
           }
+          setInMemoryAuthToken(null);
           setUser(currentUser);
+        } else {
+          let cookieRestored = false;
           try {
-            localStorage.setItem('vestibularpro_authenticated', 'true');
-            localStorage.setItem('vestibularpro_session_user', JSON.stringify({
-              uid: currentUser.uid,
-              email: currentUser.email,
-              displayName: currentUser.displayName || 'Estudante',
-              isAnonymous: currentUser.isAnonymous
-            }));
-          } catch (e) {}
+            const res = await fetch('/api/auth/me', { credentials: 'include' });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.uid) {
+                setUser({
+                  uid: data.uid,
+                  email: data.email || '',
+                  displayName: data.nome || 'Estudante',
+                  role: data.role || 'user',
+                });
+                cookieRestored = true;
+              }
+            }
+          } catch {
+            // Sem sessão cookie ativa
+          }
+
+          if (!cookieRestored) {
+            try {
+              localStorage.removeItem('vestibularpro_authenticated');
+              localStorage.removeItem('vestibularpro_session_user');
+              localStorage.removeItem('vestibularpro_active_plan');
+              localStorage.removeItem('vestibularpro_auth_token');
+            } catch {}
+            setUser(null);
+          }
         }
       } catch (err) {
         console.error("Auth listener error:", err);
@@ -175,10 +187,7 @@ export default function App() {
     if (user) {
       const localCompleted = localStorage.getItem('vestibularpro_onboarding_completo') === 'true';
       if (!localCompleted) {
-        const uid = user.uid || user.email || 'usuario_padrao';
-        fetch('/api/auth/me', {
-          headers: { 'x-usuario-id': uid }
-        })
+        authFetch('/api/auth/me')
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
             if (data && !data.onboarding_completo) {
@@ -204,6 +213,8 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      await authFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      setInMemoryAuthToken(null);
       await signOut(auth);
     } catch (error) {
       console.error('Logout error:', error);
@@ -211,34 +222,13 @@ export default function App() {
     try {
       localStorage.removeItem('vestibularpro_authenticated');
       localStorage.removeItem('vestibularpro_session_user');
+      localStorage.removeItem('vestibularpro_auth_token');
+      localStorage.removeItem('vestibularpro_active_plan');
       sessionStorage.removeItem('auth_token');
     } catch (e) {}
     setUser(null);
     setShowLogin(false);
     setActiveTab('home');
-  };
-
-  const handleLogin = async () => {
-    const provider = new GoogleAuthProvider();
-    try {
-      await signInWithPopup(auth, provider);
-    } catch (error: any) {
-      if (error.code === 'auth/unauthorized-domain' || error.code === 'auth/operation-not-allowed') {
-        const mockUser = {
-          uid: 'google_user_' + Date.now(),
-          email: 'miguelvidotti1@gmail.com',
-          displayName: 'Miguel Vidotti'
-        };
-        try {
-          localStorage.setItem('vestibularpro_authenticated', 'true');
-          localStorage.setItem('vestibularpro_session_user', JSON.stringify(mockUser));
-        } catch (e) {}
-        setUser(mockUser);
-        setActiveTab('home');
-      } else {
-        console.warn('Login note:', error);
-      }
-    }
   };
 
   const startQuiz = (questions: Question[], isFull: boolean = false, timeLimit?: number) => {
@@ -420,10 +410,6 @@ export default function App() {
           <LoginScreen
             onLoginSuccess={(u, isNewUser) => {
               setUser(u);
-              try {
-                localStorage.setItem('vestibularpro_authenticated', 'true');
-                localStorage.setItem('vestibularpro_session_user', JSON.stringify(u));
-              } catch (e) {}
               if (isNewUser) {
                 setActiveTab('planos');
               } else {
@@ -462,24 +448,19 @@ export default function App() {
                 setShowLogin(true);
               }}
               onPaymentSuccess={(planId, userObj) => {
-                setUser(userObj);
-                try {
-                  localStorage.setItem('vestibularpro_authenticated', 'true');
-                  localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-                  localStorage.setItem('vestibularpro_active_plan', planId);
-                } catch (e) {}
-                setActiveTab('home');
+                if (userObj) {
+                  setUser(userObj);
+                  setSelectedPlanForCheckout(planId);
+                  setActiveTab('home');
+                }
               }}
+              onOpenPrivacy={() => setShowPrivacy(true)}
             />
           ) : (
             <LoginScreen
               onBackToLanding={() => setShowLogin(false)}
               onLoginSuccess={(userObj, isNewUser) => {
                 setUser(userObj);
-                try {
-                  localStorage.setItem('vestibularpro_authenticated', 'true');
-                  localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-                } catch (e) {}
                 if (isNewUser || selectedPlanForCheckout) {
                   setActiveTab('planos');
                 } else {
@@ -491,7 +472,13 @@ export default function App() {
         </ErrorBoundary>
       ) : (
         <ErrorBoundary>
-          <Layout activeTab={activeTab} setActiveTab={setActiveTab} user={user} onLogout={handleLogout}>
+          <Layout
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            user={user}
+            onLogout={handleLogout}
+            onOpenPrivacy={() => setShowPrivacy(true)}
+          >
             {renderContent()}
           </Layout>
         </ErrorBoundary>
@@ -518,6 +505,14 @@ export default function App() {
           setShowPesquisa(false);
           setShowLogin(true);
         } : undefined}
+      />
+      <CookieConsentBanner onOpenPrivacy={() => setShowPrivacy(true)} />
+      <PrivacyPolicyModal
+        isOpen={showPrivacy}
+        onClose={() => setShowPrivacy(false)}
+        isAuthenticated={Boolean(user)}
+        onAccountDeleted={handleLogout}
+        onLoggedOutAll={handleLogout}
       />
       <FloatingSupport />
     </>

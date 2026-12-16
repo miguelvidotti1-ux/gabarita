@@ -454,6 +454,26 @@ class OnboardingStore {
     this.ensureInitialized();
     return this.users[uid] || null;
   }
+
+  public removerUsuario(uid: string, email?: string): boolean {
+    this.ensureInitialized();
+    let changed = false;
+    if (uid && this.users[uid]) {
+      delete this.users[uid];
+      changed = true;
+    }
+    if (email) {
+      const lower = email.toLowerCase();
+      for (const [k, u] of Object.entries(this.users)) {
+        if (u.email?.toLowerCase() === lower) {
+          delete this.users[k];
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.saveToFile();
+    return changed;
+  }
 }
 
 export const onboardingStore = new OnboardingStore();

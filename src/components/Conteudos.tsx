@@ -16,6 +16,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import LigacoesQuimicasMindMap from './LigacoesQuimicasMindMap';
 import ChemistryVideoModal from './ChemistryVideoModal';
+import { authFetch } from '../utils/authFetch';
 
 const SUBJECT_COLORS: Record<string, { bg: string; text: string; border: string; btn: string; chartColors: string[] }> = {
   'Matemática': { 
@@ -263,7 +264,7 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
   const handleGenerateRecommendation = async () => {
     setLoadingRecommendation(true);
     try {
-      const response = await fetch("/api/gemini/recommendation", {
+      const response = await authFetch("/api/gemini/recommendation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 

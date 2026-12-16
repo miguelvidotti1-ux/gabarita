@@ -39,6 +39,7 @@ import ThemeToggle from './ThemeToggle';
 import EditProfileModal, { UserProfileData } from './EditProfileModal';
 import ConfigModal from './ConfigModal';
 import ToastFeedback, { ToastData } from './ToastFeedback';
+import { authFetch, setInMemoryAuthToken } from '../utils/authFetch';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -46,9 +47,10 @@ interface LayoutProps {
   setActiveTab: (tab: string) => void;
   user: any;
   onLogout?: () => void;
+  onOpenPrivacy?: () => void;
 }
 
-export default function Layout({ children, activeTab, setActiveTab, user, onLogout }: LayoutProps) {
+export default function Layout({ children, activeTab, setActiveTab, user, onLogout, onOpenPrivacy }: LayoutProps) {
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = React.useState(false);
   const [isConfigOpen, setIsConfigOpen] = React.useState(false);
@@ -83,8 +85,8 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
           if (snap.exists()) {
             const data = snap.data() as any;
             setProfileData((prev) => ({
-              displayName: data.displayName || prev?.displayName || user.displayName || 'Miguel Vidotti',
-              email: data.email || prev?.email || user.email || 'miguel@email.com',
+              displayName: data.displayName || prev?.displayName || user.displayName || 'Estudante',
+              email: data.email || prev?.email || user.email || '',
               bio: data.bio || prev?.bio || '',
               dailyGoalMinutes: data.dailyGoalMinutes || prev?.dailyGoalMinutes || 40,
               photoUrl: data.photoUrl || prev?.photoUrl || user.photoURL || null,
@@ -191,6 +193,8 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
   const handleLogout = async () => {
     setIsMenuOpen(false);
     try {
+      await authFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      setInMemoryAuthToken(null);
       await signOut(auth);
     } catch (err) {
       console.warn('Error during signOut:', err);
@@ -200,7 +204,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
     }
   };
 
-  const displayName = profileData?.displayName || user?.displayName || 'Miguel Vidotti';
+  const displayName = profileData?.displayName || user?.displayName || 'Estudante';
   const displayRole = user?.role === 'admin' ? 'Administrador' : 'Assinante Gabarita';
 
   const getInitials = () => {
@@ -210,7 +214,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
       return displayName.substring(0, 2).toUpperCase();
     }
     if (user?.email) return user.email.substring(0, 2).toUpperCase();
-    return 'MV';
+    return 'EG';
   };
 
   return (
@@ -459,6 +463,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
         isOpen={isConfigOpen}
         onClose={() => setIsConfigOpen(false)}
         onToast={addToast}
+        onOpenPrivacy={onOpenPrivacy}
       />
 
       {/* EDIT PROFILE MODAL */}

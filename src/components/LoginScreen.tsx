@@ -3,12 +3,16 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   signInWithPopup, 
   GoogleAuthProvider, 
-  signInAnonymously,
   signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendEmailVerification,
   sendPasswordResetEmail
 } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { TurnstileWidget } from './TurnstileWidget';
+import { authFetch, getClientAuthToken, setInMemoryAuthToken } from '../utils/authFetch';
 import { 
   ArrowRight, 
   Key, 
@@ -34,7 +38,7 @@ interface LoginScreenProps {
   onBackToLanding?: () => void;
 }
 
-type ScreenType = 'login' | 'recuperar';
+type ScreenType = 'login' | 'cadastro' | 'recuperar';
 
 interface ToastState {
   show: boolean;
@@ -73,10 +77,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   const [passwordError, setPasswordError] = useState('');
 
 
+  // Form states - Cadastro
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regError, setRegError] = useState('');
+  const [verificationNotice, setVerificationNotice] = useState('');
+
   // Form states - Recuperar
   const [recEmail, setRecEmail] = useState('');
   const [recError, setRecError] = useState('');
   const [recSent, setRecSent] = useState(false);
+
+  // Turnstile anti-bot state (automatically inactive when not configured on server)
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   // VIP Modal state
   const [showVipModal, setShowVipModal] = useState(false);
@@ -131,101 +147,55 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
     }
   };
 
-  const handleInstantGuestAccess = () => {
-    const guestUser = {
-      uid: 'estudante_' + Date.now(),
-      email: 'estudante@gabarita.com.br',
-      displayName: 'Estudante Gabarita',
-      role: 'user'
-    };
-    try {
-      localStorage.setItem('vestibularpro_authenticated', 'true');
-      localStorage.setItem('vestibularpro_session_user', JSON.stringify(guestUser));
-    } catch (e) {}
-    showToast('success', 'Acesso liberado! Bem-vindo ao Gabarita.');
-    setTimeout(() => {
-      if (onLoginSuccess) onLoginSuccess(guestUser);
-    }, 350);
-  };
-
-  // Social login
+  // Social login (somente provedores reais verificados)
   const loginSocial = async (providerName: 'apple' | 'google' | 'microsoft') => {
+    if (providerName !== 'google') {
+      showToast('error', `Login com ${providerName === 'apple' ? 'Apple' : 'Microsoft'} em configuração. Use Google ou e-mail e senha.`);
+      return;
+    }
+
     setLoading(true);
-    showToast('success', `Conectando com ${providerName.toUpperCase()}...`);
-
     try {
-      if (providerName === 'google') {
-        try {
-          const provider = new GoogleAuthProvider();
-          provider.setCustomParameters({ prompt: 'select_account' });
-          const result = await signInWithPopup(auth, provider);
-          const userObj = {
-            uid: result.user.uid,
-            email: result.user.email || 'miguelvidotti1@gmail.com',
-            displayName: result.user.displayName || 'Miguel Vidotti'
-          };
-          await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
-          localStorage.setItem('vestibularpro_authenticated', 'true');
-          localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-          showToast('success', 'Login realizado com sucesso!');
-          setTimeout(() => {
-            if (onLoginSuccess) onLoginSuccess(userObj);
-          }, 450);
-          return;
-        } catch (popupErr: any) {
-          console.warn('Fallback login Google:', popupErr?.message);
-          let fallbackUid = 'google_user_' + Date.now();
-          try {
-            const anonRes = await signInAnonymously(auth);
-            if (anonRes.user?.uid) fallbackUid = anonRes.user.uid;
-          } catch (_) {}
-          const userObj = {
-            uid: fallbackUid,
-            email: 'miguelvidotti1@gmail.com',
-            displayName: 'Miguel Vidotti'
-          };
-          await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
-          localStorage.setItem('vestibularpro_authenticated', 'true');
-          localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-          showToast('success', 'Login com Google concluído!');
-          setTimeout(() => {
-            if (onLoginSuccess) onLoginSuccess(userObj);
-          }, 450);
-          return;
-        }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      if (!result.user?.uid || !result.user?.email) {
+        throw new Error('Conta Google não retornou identificador válido.');
       }
-
-      // Apple or Microsoft
-      const mockUser = {
-        uid: `${providerName}_${Date.now()}`,
-        email: `estudante.${providerName}@vesthub.com.br`,
-        displayName: `Estudante ${providerName.charAt(0).toUpperCase() + providerName.slice(1)}`
+      setInMemoryAuthToken(null);
+      const userObj = {
+        uid: result.user.uid,
+        email: result.user.email,
+        displayName: result.user.displayName || result.user.email.split('@')[0],
       };
-      localStorage.setItem('vestibularpro_authenticated', 'true');
-      localStorage.setItem('vestibularpro_session_user', JSON.stringify(mockUser));
-      showToast('success', `Login via ${providerName.toUpperCase()} concluído!`);
+      await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
+      showToast('success', 'Login realizado com sucesso!');
       setTimeout(() => {
-        if (onLoginSuccess) onLoginSuccess(mockUser);
-      }, 450);
-
-    } catch (err: any) {
-      showToast('error', 'Falha na conexão com provedor. Tente novamente.');
+        if (onLoginSuccess) onLoginSuccess(userObj);
+      }, 350);
+    } catch (popupErr: any) {
+      const msg =
+        popupErr?.code === 'auth/popup-closed-by-user'
+          ? 'Login cancelado antes da conclusão.'
+          : 'Não foi possível concluir o login com o Google. Tente novamente ou entre com e-mail e senha.';
+      showToast('error', msg);
     } finally {
       setLoading(false);
     }
   };
 
-  // Submit Login
+  // Submit Login (Firebase Auth ou credencial scrypt verificada no servidor)
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setEmailError('');
     setPasswordError('');
 
+    const cleanEmail = email.trim().toLowerCase();
     let hasError = false;
-    if (!email) {
+    if (!cleanEmail) {
       setEmailError('Digite seu e-mail.');
       hasError = true;
-    } else if (!validarEmail(email)) {
+    } else if (!validarEmail(cleanEmail)) {
       setEmailError('Digite um e-mail válido.');
       hasError = true;
     }
@@ -243,55 +213,149 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
     setLoading(true);
     try {
       let userObj: any = null;
+      let isFirebaseLogin = false;
+
       try {
-        const res = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        setInMemoryAuthToken(null);
+        isFirebaseLogin = true;
         userObj = {
           uid: res.user.uid,
-          email: res.user.email || email.trim(),
-          displayName: res.user.displayName || email.trim().split('@')[0]
+          email: res.user.email || cleanEmail,
+          displayName: res.user.displayName || cleanEmail.split('@')[0],
         };
-      } catch (authErr) {
-        let userUid = 'user_' + Math.random().toString(36).substring(2, 9);
-        try {
-          const anon = await signInAnonymously(auth);
-          userUid = anon.user.uid;
-        } catch (_) {}
-
-        const userName = email.trim().split('@')[0];
-        const displayName = userName.charAt(0).toUpperCase() + userName.slice(1);
-        userObj = { uid: userUid, email: email.trim(), displayName };
+      } catch {
+        // Fallback seguro: valida senha scrypt no backend (POST /api/auth/login)
+        const resp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            email: cleanEmail,
+            senha: password,
+            lembrar: rememberMe,
+            turnstileToken,
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success || !data?.user) {
+          setTurnstileReset((n) => n + 1);
+          showToast('error', data?.error || 'E-mail ou senha incorretos.');
+          setLoading(false);
+          return;
+        }
+        setInMemoryAuthToken(data.token || null);
+        userObj = data.user;
       }
 
-      await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
+      if (isFirebaseLogin) {
+        await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
+      }
 
       if (rememberMe) {
-        localStorage.setItem('vesthub_remember_email', email.trim());
+        localStorage.setItem('vesthub_remember_email', cleanEmail);
       } else {
         localStorage.removeItem('vesthub_remember_email');
       }
 
-      localStorage.setItem('vestibularpro_authenticated', 'true');
-      localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-      localStorage.setItem('gabarita_email', email.trim());
       showToast('success', 'Login realizado! Entrando na plataforma...');
-
       setTimeout(() => {
         if (onLoginSuccess) onLoginSuccess(userObj);
-      }, 500);
-
-    } catch (err: any) {
+      }, 350);
+    } catch {
+      setTurnstileReset((n) => n + 1);
       showToast('error', 'E-mail ou senha incorretos. Tente novamente.');
       setLoading(false);
     }
   };
 
+  // Cadastro seguro com força de senha + confirmação de e-mail
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+    setVerificationNotice('');
 
-  // Recuperar senha
+    const cleanName = regName.trim();
+    const cleanEmail = regEmail.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      setRegError('Informe seu nome completo.');
+      return;
+    }
+    if (!validarEmail(cleanEmail)) {
+      setRegError('Informe um e-mail válido.');
+      return;
+    }
+    if (regPassword.length < 8 || !/[A-Za-z]/.test(regPassword) || !/[0-9]/.test(regPassword)) {
+      setRegError('A senha deve ter pelo menos 8 caracteres, combinando letras e números.');
+      return;
+    }
+    if (regPassword !== regConfirmPassword) {
+      setRegError('As senhas não coincidem.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // Registrar credencial segura no servidor (scrypt + rate limit + Turnstile)
+      const serverResp = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          nome: cleanName,
+          email: cleanEmail,
+          senha: regPassword,
+          lembrar: true,
+          turnstileToken,
+        }),
+      });
+      const serverData = await serverResp.json().catch(() => ({}));
+
+      if (!serverResp.ok || !serverData?.success) {
+        setTurnstileReset((n) => n + 1);
+        setRegError(serverData?.error || 'Não foi possível concluir o cadastro com estes dados.');
+        setLoading(false);
+        return;
+      }
+
+      let finalUser = serverData.user;
+      setInMemoryAuthToken(serverData.token || null);
+
+      // Tentar também criar usuário no Firebase Auth e enviar verificação de e-mail
+      try {
+        const fbCred = await createUserWithEmailAndPassword(auth, cleanEmail, regPassword);
+        await updateProfile(fbCred.user, { displayName: cleanName });
+        await sendEmailVerification(fbCred.user);
+        setInMemoryAuthToken(null);
+        finalUser = {
+          uid: fbCred.user.uid,
+          email: fbCred.user.email || cleanEmail,
+          displayName: cleanName,
+        };
+        await handleCreateUserDocument(finalUser.uid, finalUser.email, cleanName);
+        setVerificationNotice('Enviamos um link de confirmação para o seu e-mail. Confirme sua caixa de entrada.');
+      } catch {
+        // Caso provedor Email/Password do Firebase não esteja habilitado, sessão do servidor já está ativa
+      }
+
+      showToast('success', 'Conta criada com sucesso! Verifique seu e-mail.');
+      setTimeout(() => {
+        if (onLoginSuccess) onLoginSuccess(finalUser, true);
+      }, 600);
+    } catch {
+      setTurnstileReset((n) => n + 1);
+      setRegError('Erro ao criar conta. Tente novamente.');
+      setLoading(false);
+    }
+  };
+
+  // Recuperar senha (sem enumeração de contas)
   const handleRecuperar = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecError('');
 
-    const targetEmail = recEmail.trim() || email.trim();
+    const targetEmail = (recEmail.trim() || email.trim()).toLowerCase();
     if (!targetEmail || !validarEmail(targetEmail)) {
       setRecError('Digite um e-mail válido para receber as instruções.');
       return;
@@ -299,47 +363,86 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
 
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, targetEmail);
-    } catch (e) {
-      // simulate graceful delivery
+      const resp = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: targetEmail, turnstileToken }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        setTurnstileReset((n) => n + 1);
+        setRecError(err?.error || 'Não foi possível processar a solicitação.');
+        setLoading(false);
+        return;
+      }
+      await sendPasswordResetEmail(auth, targetEmail).catch(() => {});
+      setRecSent(true);
+      showToast('success', 'Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.');
+    } catch {
+      setTurnstileReset((n) => n + 1);
+      setRecError('Falha ao solicitar recuperação de senha.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-    setRecSent(true);
-    showToast('success', `Instruções enviadas para ${targetEmail}`);
   };
 
-  // Resgatar VIP Key
-  const handleResgatarVip = () => {
-    const key = vipKey.trim();
+  // Resgatar VIP Key no backend autenticado
+  const handleResgatarVip = async () => {
+    const key = vipKey.trim().toUpperCase();
     if (!key) {
       setVipError('Informe o código da sua escola');
-      showToast('error', 'Informe o código da sua escola');
       return;
     }
 
     setVipLoading(true);
     setVipError('');
 
-    setTimeout(() => {
+    try {
+      const token = await getClientAuthToken();
+      let isAuthed = Boolean(token);
+      if (!isAuthed) {
+        const meRes = await fetch('/api/auth/me', { credentials: 'include' });
+        isAuthed = meRes.ok;
+      }
+
+      if (!isAuthed) {
+        setVipLoading(false);
+        setVipError('Entre na sua conta (Google ou e-mail) antes de ativar a Chave VIP.');
+        showToast('error', 'Faça login primeiro para vincular sua Chave VIP à sua conta.');
+        return;
+      }
+
+      const resp = await authFetch('/api/vip/resgatar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chave: key }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        setVipError(data?.mensagem || 'Chave VIP inválida ou expirada.');
+        setVipLoading(false);
+        return;
+      }
+
       setVipLoading(false);
       setShowVipModal(false);
-      showToast('success', 'Código recebido! Ativação em instantes.');
-      
-      const vipUser = {
-        uid: 'escola_vip_' + Date.now(),
-        email: 'aluno.escola@gabarita.app',
-        displayName: 'Aluno VIP Escola',
-        role: 'vip'
-      };
-      try {
-        localStorage.setItem('vestibularpro_authenticated', 'true');
-        localStorage.setItem('vestibularpro_session_user', JSON.stringify(vipUser));
-        localStorage.setItem('vestibularpro_active_plan', 'anual');
-      } catch (_) {}
-      setTimeout(() => {
-        if (onLoginSuccess) onLoginSuccess(vipUser);
-      }, 500);
-    }, 600);
+      showToast('success', data.mensagem || 'Chave VIP ativada com sucesso!');
+
+      const meResp = await authFetch('/api/auth/me');
+      const meData = meResp.ok ? await meResp.json().catch(() => null) : null;
+      if (meData?.uid && onLoginSuccess) {
+        onLoginSuccess({
+          uid: meData.uid,
+          email: meData.email,
+          displayName: meData.nome || 'Estudante VIP',
+          role: meData.role || 'user',
+        });
+      }
+    } catch {
+      setVipError('Erro ao validar Chave VIP. Tente novamente.');
+      setVipLoading(false);
+    }
   };
 
   return (
@@ -594,6 +697,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     </label>
                   </div>
 
+                  <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
+
                   <button 
                     type="submit" 
                     disabled={loading}
@@ -611,7 +716,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                 </form>
 
                 {/* FOOTER DO FORMULÁRIO */}
-                <div className="mt-8 pt-6 border-t border-white/5 text-center text-xs text-slate-400 flex flex-col items-center gap-3">
+                <div className="mt-6 pt-5 border-t border-white/5 text-center text-xs text-slate-400 flex flex-col items-center gap-3">
+                  <div className="text-xs text-slate-400">
+                    Ainda não tem conta?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegError('');
+                        setScreen('cadastro');
+                      }}
+                      className="text-blue-400 hover:text-blue-300 font-semibold underline cursor-pointer"
+                    >
+                      Criar conta gratuita
+                    </button>
+                  </div>
+
                   <button 
                     type="button" 
                     className="vip-btn w-full py-2.5 px-4 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
@@ -641,6 +760,116 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
             )}
 
 
+            {/* ================= TELA DE CADASTRO ================= */}
+            {screen === 'cadastro' && (
+              <motion.div
+                key="screen-cadastro"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.25 }}
+              >
+                <div className="mb-6">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#FAFAFA] tracking-tight mb-1.5">
+                    Criar sua conta
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                    Cadastre-se com segurança para salvar simulados, redações e evolução.
+                  </p>
+                </div>
+
+                {verificationNotice && (
+                  <div className="mb-4 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 size={15} className="shrink-0" />
+                    <span>{verificationNotice}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleRegister} noValidate className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Nome completo</label>
+                    <input
+                      type="text"
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      placeholder="Seu nome"
+                      maxLength={80}
+                      required
+                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">E-mail</label>
+                    <input
+                      type="email"
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      placeholder="estudante@exemplo.com"
+                      required
+                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Senha forte (mín. 8 caracteres, letras e números)</label>
+                    <input
+                      type="password"
+                      value={regPassword}
+                      onChange={(e) => setRegPassword(e.target.value)}
+                      placeholder="••••••••"
+                      required
+                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Confirmar senha</label>
+                    <input
+                      type="password"
+                      value={regConfirmPassword}
+                      onChange={(e) => setRegConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      required
+                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
+                    />
+                  </div>
+
+                  {regError && (
+                    <p className="text-xs text-red-400 flex items-center gap-1" role="alert">
+                      <AlertCircle size={13} />
+                      <span>{regError}</span>
+                    </p>
+                  )}
+
+                  <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
+                  >
+                    {loading ? (
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Criar Conta</span>
+                        <ArrowRight size={16} />
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                <div className="mt-6 pt-5 border-t border-white/5 text-center text-xs text-slate-400">
+                  Já possui conta?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setScreen('login')}
+                    className="text-slate-300 font-semibold hover:text-white underline cursor-pointer"
+                  >
+                    Entrar na plataforma
+                  </button>
+                </div>
+              </motion.div>
+            )}
+
             {/* ================= TELA DE RECUPERAÇÃO ================= */}
             {screen === 'recuperar' && (
               <motion.div
@@ -664,9 +893,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     <div className="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto">
                       <CheckCircle2 size={24} />
                     </div>
-                    <h3 className="font-bold text-sm text-white">Instruções enviadas!</h3>
+                    <h3 className="font-bold text-sm text-white">Solicitação registrada</h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Verifique sua caixa de entrada e pasta de spam para redefinir sua senha com segurança.
+                      Se o e-mail estiver cadastrado, enviaremos as instruções de redefinição. Verifique sua caixa de entrada e spam.
                     </p>
                   </div>
                 ) : (
@@ -693,6 +922,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                         </p>
                       )}
                     </div>
+
+                    <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
 
                     <button 
                       type="submit" 
@@ -901,7 +1132,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     setVipKey(e.target.value.toUpperCase());
                     if (vipError) setVipError('');
                   }}
-                  placeholder="Ex.: ESC-2026 ou VIP-2026-VEST"
+                  placeholder="Digite o código da sua instituição"
                   autoComplete="off"
                   className="w-full py-3 px-4 bg-[#090D15] border border-white/15 focus:border-amber-400 rounded-xl text-white text-sm uppercase tracking-wider outline-none font-mono transition-all placeholder:text-slate-600"
                 />
@@ -912,7 +1143,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                   </p>
                 )}
                 <p className="text-[11px] text-slate-500">
-                  Dica: Chaves ativas incluem <code className="text-amber-300">VIP-2026-VEST</code>, <code className="text-amber-300">MEDICINA-2026</code> e <code className="text-amber-300">ESC-2026</code>.
+                  Solicite o código institucional diretamente à coordenação da sua escola ou cursinho parceiro.
                 </p>
               </div>
 

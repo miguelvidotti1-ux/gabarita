@@ -1,4 +1,5 @@
 import { auth } from '../../firebase';
+import { authFetch, getAuthHeaders as getSessionAuthHeaders, getClientAuthToken } from '../../utils/authFetch';
 import { levelSystem } from '../../services/levelService';
 import { missionEngine } from '../../services/missionService';
 import { achievementService } from '../../services/achievementService';
@@ -33,14 +34,9 @@ export class TreinoApiError extends Error {
 }
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
-  const headers: Record<string, string> = {
+  return getSessionAuthHeaders({
     'Content-Type': 'application/json',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  return headers;
+  });
 }
 
 async function parseResponse<T>(res: Response): Promise<T> {
@@ -71,7 +67,7 @@ export async function fetchQuestoesTreino(filtros: FiltrosTreino): Promise<Quest
   params.set('modo', filtros.modo);
 
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/treino/questoes?${params.toString()}`, { headers });
+  const res = await authFetch(`/api/treino/questoes?${params.toString()}`, { headers });
   return parseResponse<QuestoesResponse>(res);
 }
 
@@ -92,7 +88,7 @@ export async function responderQuestaoOnline(payload: {
   streakAtual: number;
 }): Promise<ResponderResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/treino/responder', {
+  const res = await authFetch('/api/treino/responder', {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -111,7 +107,7 @@ export async function fetchExplicacaoQuestao(
   alternativaEscolhida?: Letra
 ): Promise<ExplicacaoResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/treino/explicacao', {
+  const res = await authFetch('/api/treino/explicacao', {
     method: 'POST',
     headers,
     body: JSON.stringify({ questaoId, alternativaEscolhida }),
@@ -127,7 +123,7 @@ export interface RevisaoResponse {
 
 export async function fetchRevisoesPendentes(): Promise<RevisaoResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/treino/revisao', { headers });
+  const res = await authFetch('/api/treino/revisao', { headers });
   return parseResponse<RevisaoResponse>(res);
 }
 
@@ -137,7 +133,7 @@ export async function reportarQuestao(
   detalhe?: string
 ): Promise<{ sucesso: boolean; protocolo: string }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/treino/reportar', {
+  const res = await authFetch('/api/treino/reportar', {
     method: 'POST',
     headers,
     body: JSON.stringify({ questaoId, motivo, detalhe }),
@@ -153,7 +149,7 @@ export interface PacoteOffline {
 
 export async function baixarPacoteOffline(): Promise<PacoteOffline> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/treino/pacote-offline', { headers });
+  const res = await authFetch('/api/treino/pacote-offline', { headers });
   const data = await parseResponse<PacoteOffline>(res);
   try {
     localStorage.setItem(OFFLINE_PACOTE_KEY, JSON.stringify(data));
@@ -239,7 +235,8 @@ export function responderOffline(
 
 export async function sincronizarFilaOffline(): Promise<number> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return 0;
-  if (!auth.currentUser) return 0;
+  const token = await getClientAuthToken();
+  if (!token) return 0;
 
   let fila: FilaOfflineItem[] = [];
   try {

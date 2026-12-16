@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Mic, MicOff, Loader2, Volume2, Check, AlertCircle, Sparkles, Copy, X } from 'lucide-react';
+import { authFetch } from '../utils/authFetch';
 
 interface AudioTranscriberProps {
   onTranscriptionComplete: (text: string) => void;
@@ -219,7 +220,7 @@ export default function AudioTranscriber({
       reader.readAsDataURL(audioBlob);
       const dataUrl = await base64Promise;
 
-      const response = await fetch('/api/gemini/transcribe', {
+      const response = await authFetch('/api/gemini/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

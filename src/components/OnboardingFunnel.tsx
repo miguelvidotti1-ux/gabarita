@@ -20,6 +20,7 @@ import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { useTheme } from '../hooks/useTheme';
+import { MercadoPagoService } from '../services/mercadoPagoService';
 import VestibularProLogo from './VestibularProLogo';
 
 interface OnboardingFunnelProps {
@@ -112,12 +113,7 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
   // Selected Plan State
   const [selectedPlan, setSelectedPlan] = useState<PlanOption | null>(PLANS[2]); // Default Semestral
   const [paymentMethod, setPaymentMethod] = useState<'cartao' | 'pix' | 'boleto'>('cartao');
-
-  // Payment Form Fields
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardName, setCardName] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
+  const [pixData, setPixData] = useState<{ id: string | number; qr_code?: string; qr_code_base64?: string; ticket_url?: string } | null>(null);
 
   // UI Feedback & Loading
   const [loading, setLoading] = useState(false);
@@ -200,22 +196,12 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
     setLoading(true);
 
     try {
-      let userObj: any = null;
-      try {
-        const res = await createUserWithEmailAndPassword(auth, emailClean, senha);
-        userObj = {
-          uid: res.user.uid,
-          email: res.user.email || emailClean,
-          displayName: nomeClean
-        };
-      } catch (err) {
-        // Fallback demo user
-        userObj = {
-          uid: 'user_' + Math.random().toString(36).substring(2, 9),
-          email: emailClean,
-          displayName: nomeClean
-        };
-      }
+      const res = await createUserWithEmailAndPassword(auth, emailClean, senha);
+      const userObj = {
+        uid: res.user.uid,
+        email: res.user.email || emailClean,
+        displayName: nomeClean
+      };
 
       try {
         const userRef = doc(db, 'users', userObj.uid);
@@ -233,69 +219,87 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
 
       setRegisteredUser(userObj);
       setLoading(false);
-      
-      // Auto-advance to Step 2: Escolher Plano
+
+      // Auto-advance to Step 2: Questionário
       setCurrentStep(2);
-    } catch (error) {
-      setFeedback({ type: 'error', message: 'Erro ao criar conta. Tente novamente.' });
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setFeedback({ type: 'error', message: 'Não foi possível concluir o cadastro com estes dados.' });
+      } else {
+        setFeedback({ type: 'error', message: 'Erro ao criar conta. Tente novamente.' });
+      }
       setLoading(false);
     }
   };
 
-  // Card Formatters
-  const handleCardNumberChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    clean = clean.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setCardNumber(clean.substring(0, 19));
-  };
-
-  const handleExpiryChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    if (clean.length >= 3) {
-      clean = clean.substring(0, 2) + '/' + clean.substring(2, 4);
-    }
-    setCardExpiry(clean.substring(0, 5));
-  };
-
   const handleCopyPix = () => {
-    const code = "00020126580014BR.GOV.BCB.PIX0136a6295348-2f8c-4f4e-9d5a-3b8e1c7f4d2a5204000053039865802BR5913VESTHUB6009SAOPAULO62070503***6304A2B3";
-    navigator.clipboard.writeText(code);
+    if (!pixData?.qr_code) return;
+    navigator.clipboard.writeText(pixData.qr_code);
     setCopiedPix(true);
     setTimeout(() => setCopiedPix(false), 2500);
   };
 
-  // Handle Step 3: Process Payment
+  // Handle Step 3: Process Payment via Mercado Pago backend
   const handleProcessarPagamento = async () => {
     setFeedback(null);
-
-    if (paymentMethod === 'cartao') {
-      const numClean = cardNumber.replace(/\s/g, '');
-      if (numClean.length < 13) {
-        setFeedback({ type: 'error', message: 'Número do cartão inválido.' });
-        return;
-      }
-      if (!cardName.trim()) {
-        setFeedback({ type: 'error', message: 'Digite o nome no cartão.' });
-        return;
-      }
-      if (cardExpiry.length < 5) {
-        setFeedback({ type: 'error', message: 'Validade inválida (MM/AA).' });
-        return;
-      }
-      if (cardCvv.length < 3) {
-        setFeedback({ type: 'error', message: 'CVV inválido.' });
-        return;
-      }
-    }
+    if (!selectedPlan) return;
 
     setLoading(true);
-
     try {
-      await new Promise((r) => setTimeout(r, 2200));
-      setLoading(false);
-      setCurrentStep(4); // Success screen
-    } catch (err) {
-      setFeedback({ type: 'error', message: 'Erro ao processar pagamento. Tente novamente.' });
+      if (paymentMethod === 'pix') {
+        if (!pixData) {
+          const pix = await MercadoPagoService.criarPix({
+            planId: selectedPlan.id,
+            planName: selectedPlan.name,
+            price: selectedPlan.price,
+            userEmail: registeredUser?.email || email,
+            userName: registeredUser?.displayName || nome,
+          });
+          if (pix.qr_code) {
+            setPixData({
+              id: pix.id,
+              qr_code: pix.qr_code,
+              qr_code_base64: pix.qr_code_base64,
+              ticket_url: pix.ticket_url,
+            });
+            setLoading(false);
+            return;
+          }
+        } else {
+          const status = await MercadoPagoService.verificarStatus({
+            planId: selectedPlan.id,
+            paymentId: pixData.id,
+            userEmail: registeredUser?.email || email,
+            price: selectedPlan.price,
+          });
+          if (status.approved) {
+            setLoading(false);
+            setCurrentStep(4);
+            return;
+          }
+          setFeedback({ type: 'warning', message: status.message || 'Pagamento ainda não confirmado pelo Mercado Pago.' });
+          setLoading(false);
+          return;
+        }
+      }
+
+      const pref = await MercadoPagoService.criarPreferencia({
+        planId: selectedPlan.id,
+        planName: selectedPlan.name,
+        price: selectedPlan.price,
+        userEmail: registeredUser?.email || email,
+        userName: registeredUser?.displayName || nome,
+      });
+
+      const checkoutUrl = pref.init_point || pref.sandbox_init_point;
+      if (checkoutUrl) {
+        window.location.assign(checkoutUrl);
+        return;
+      }
+      throw new Error('Checkout indisponível no momento.');
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Erro ao iniciar pagamento. Tente novamente.' });
       setLoading(false);
     }
   };
@@ -722,79 +726,49 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
               </button>
             </div>
 
-            {/* CARTÃO FIELDS */}
+            {/* CARTÃO INFO */}
             {paymentMethod === 'cartao' && (
-              <div className="space-y-3.5 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Número do cartão</label>
-                  <input
-                    type="text"
-                    value={cardNumber}
-                    onChange={(e) => handleCardNumberChange(e.target.value)}
-                    placeholder="0000 0000 0000 0000"
-                    maxLength={19}
-                    className="w-full px-4 py-3 bg-white dark:bg-[#25252B] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-sm outline-none focus:border-[#1A1A1A] dark:focus:border-white transition-all"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Nome no cartão</label>
-                  <input
-                    type="text"
-                    value={cardName}
-                    onChange={(e) => setCardName(e.target.value)}
-                    placeholder="Como aparece no cartão"
-                    className="w-full px-4 py-3 bg-white dark:bg-[#25252B] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-sm outline-none focus:border-[#1A1A1A] dark:focus:border-white transition-all"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Validade</label>
-                    <input
-                      type="text"
-                      value={cardExpiry}
-                      onChange={(e) => handleExpiryChange(e.target.value)}
-                      placeholder="MM/AA"
-                      maxLength={5}
-                      className="w-full px-4 py-3 bg-white dark:bg-[#25252B] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-sm outline-none focus:border-[#1A1A1A] dark:focus:border-white transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">CVV</label>
-                    <input
-                      type="text"
-                      value={cardCvv}
-                      onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
-                      placeholder="123"
-                      maxLength={4}
-                      className="w-full px-4 py-3 bg-white dark:bg-[#25252B] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-sm outline-none focus:border-[#1A1A1A] dark:focus:border-white transition-all"
-                    />
-                  </div>
-                </div>
+              <div className="p-5 bg-gray-50 dark:bg-[#25252B] rounded-2xl border border-gray-100 dark:border-[#3D3D45] text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                O pagamento com cartão é processado diretamente no ambiente criptografado do Mercado Pago. Seus dados do cartão nunca passam pelos nossos servidores.
               </div>
             )}
 
             {/* PIX FIELDS */}
             {paymentMethod === 'pix' && (
               <div className="text-center p-6 space-y-4 bg-gray-50 dark:bg-[#25252B] rounded-2xl border border-gray-100 dark:border-[#3D3D45]">
-                <div className="w-40 h-40 mx-auto bg-white dark:bg-[#1A1A1E] p-3 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center">
-                  <QrCode size={120} className="text-[#1A1A1A] dark:text-[#F0F1F4]" />
-                </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Escaneie o QR Code ou copie o código PIX abaixo:
-                </p>
-                <div className="p-3 bg-white dark:bg-[#1A1A1E] border border-gray-200 dark:border-[#3D3D45] rounded-xl text-[11px] font-mono text-gray-500 break-all select-all">
-                  00020126580014BR.GOV.BCB.PIX0136a6295348-2f8c-4f4e-9d5a-3b8e1c7f4d2a5204000053039865802BR5913VESTHUB6009SAOPAULO62070503***6304A2B3
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCopyPix}
-                  className="py-2 px-5 bg-white dark:bg-[#1A1A1E] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-xs font-semibold text-[#1A1A1A] dark:text-[#F0F1F4] hover:bg-gray-100 dark:hover:bg-[#2D2D33] transition-all inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Copy size={14} />
-                  <span>{copiedPix ? 'Copiado!' : 'Copiar código PIX'}</span>
-                </button>
+                {pixData?.qr_code_base64 ? (
+                  <img
+                    src={`data:image/png;base64,${pixData.qr_code_base64}`}
+                    alt="QR Code PIX Mercado Pago"
+                    className="w-40 h-40 mx-auto bg-white p-2 rounded-xl border border-gray-200 dark:border-gray-800 object-contain"
+                  />
+                ) : (
+                  <div className="w-40 h-40 mx-auto bg-white dark:bg-[#1A1A1E] p-3 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center">
+                    <QrCode size={120} className="text-[#1A1A1A] dark:text-[#F0F1F4]" />
+                  </div>
+                )}
+                {pixData?.qr_code ? (
+                  <>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Escaneie o QR Code ou copie o código PIX oficial gerado pelo Mercado Pago:
+                    </p>
+                    <div className="p-3 bg-white dark:bg-[#1A1A1E] border border-gray-200 dark:border-[#3D3D45] rounded-xl text-[11px] font-mono text-gray-500 break-all select-all">
+                      {pixData.qr_code}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyPix}
+                      className="py-2 px-5 bg-white dark:bg-[#1A1A1E] border border-gray-300 dark:border-[#3D3D45] rounded-xl text-xs font-semibold text-[#1A1A1A] dark:text-[#F0F1F4] hover:bg-gray-100 dark:hover:bg-[#2D2D33] transition-all inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Copy size={14} />
+                      <span>{copiedPix ? 'Copiado!' : 'Copiar código PIX'}</span>
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Clique abaixo para gerar o código PIX oficial pelo Mercado Pago.
+                  </p>
+                )}
               </div>
             )}
 
@@ -803,10 +777,7 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
               <div className="text-center p-6 space-y-3 bg-gray-50 dark:bg-[#25252B] rounded-2xl border border-gray-100 dark:border-[#3D3D45]">
                 <FileText size={44} className="mx-auto text-gray-400" />
                 <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-                  O boleto será gerado após a confirmação. O acesso é liberado em até 2 dias úteis após o pagamento.
-                </p>
-                <p className="text-[11px] text-gray-400">
-                  Taxa bancária de R$ 2,90 será adicionada ao valor total.
+                  Você será redirecionado ao checkout seguro do Mercado Pago para gerar o boleto oficial.
                 </p>
               </div>
             )}

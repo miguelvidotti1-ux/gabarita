@@ -4,9 +4,10 @@ import path from 'path';
 import { z } from 'zod';
 import {
   AuthenticatedRequest,
-  authenticateFirebaseUser,
+  requireAdmin,
   requireActiveSubscription,
 } from '../authMiddleware';
+import { validateUploadBuffer } from '../securityMiddleware';
 import {
   CursoSisu,
   EDICOES_VALIDAS,
@@ -395,19 +396,16 @@ REGRAS OBRIGATÓRIAS:
   // POST /api/sisu/importar (Somente Admin)
   router.post(
     '/importar',
+    requireAdmin,
     deps.uploadMiddleware,
     async (req: Request, res: Response) => {
-      const user = await authenticateFirebaseUser(req);
-      if (!user) {
-        return res.status(401).json({ erro: 'Autenticação necessária.' });
-      }
-      if (user.role !== 'admin') {
-        return res.status(403).json({ erro: 'Acesso restrito a administradores.' });
-      }
-
       let cursosImportar: CursoSisu[] = [];
 
       if (req.file && req.file.buffer) {
+        const fileCheck = validateUploadBuffer(req.file.buffer, ['text/plain', 'application/json'], 8 * 1024 * 1024);
+        if (!fileCheck.ok) {
+          return res.status(400).json({ erro: fileCheck.reason || 'Arquivo inválido.' });
+        }
         const text = req.file.buffer.toString('utf-8');
         const trimmed = text.trim();
         if (trimmed.startsWith('[') || trimmed.startsWith('{')) {

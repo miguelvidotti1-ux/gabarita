@@ -1,0 +1,167 @@
+/* =========================================================================
+   Gabarita - Landing Editorial Styles & View Transitions
+   Isolated styles for Lenis smooth inertia, View Transitions, Diacritic Mask Reveals
+   and Tactile Button Feedback.
+========================================================================= */
+
+/* View Transition scoping strictly for the demo panel */
+.editorial-demo-panel {
+  view-transition-name: demo-panel;
+}
+
+@keyframes demoFadeOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.99);
+    filter: blur(2px);
+  }
+}
+
+@keyframes demoFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+::view-transition-old(demo-panel) {
+  animation: demoFadeOut 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+::view-transition-new(demo-panel) {
+  animation: demoFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Fallback animation when startViewTransition is unsupported */
+.demo-content-enter {
+  animation: demoFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Diacritic-safe Staggered Mask Reveal */
+/* pt-1.5 pb-2 ensures descenders (ç, j, y) and ascenders with diacritics (Á, É, Ó, ã, õ, ê) are never clipped */
+.mask-line-container {
+  display: block;
+  overflow: hidden;
+  padding-top: 0.35em;
+  padding-bottom: 0.45em;
+  margin-top: -0.35em;
+  margin-bottom: -0.45em;
+}
+
+.mask-line-reveal {
+  display: block;
+  transform: translateY(110%);
+  opacity: 0;
+  animation: maskLineSlideUp 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes maskLineSlideUp {
+  0% {
+    transform: translateY(115%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+}
+
+/* Hero Living Photo subtle zoom and breathing animation */
+@keyframes editorialSlowZoom {
+  0% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.045) translate3d(0, -6px, 0);
+  }
+  100% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+}
+
+.hero-living-photo {
+  animation: editorialSlowZoom 22s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* Tactile button feedback */
+.editorial-pressable {
+  transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.editorial-pressable:hover {
+  filter: brightness(1.04);
+}
+
+.editorial-pressable:active {
+  transform: scale(0.965) translateY(1px);
+  filter: brightness(0.96);
+}
+
+/* Lenis smooth scroll recommended classes */
+html.lenis, html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+.lenis.lenis-scrolling iframe {
+  pointer-events: none;
+}
+
+/* Scrollytelling custom scroll track & indicators */
+.scrolly-card-active {
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  .hero-living-photo {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .mask-line-reveal {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  ::view-transition-old(demo-panel),
+  ::view-transition-new(demo-panel) {
+    animation: none !important;
+  }
+
+  .demo-content-enter {
+    animation: none !important;
+  }
+
+  .editorial-pressable:active {
+    transform: none !important;
+  }
+}

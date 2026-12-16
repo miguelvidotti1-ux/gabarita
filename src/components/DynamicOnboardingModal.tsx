@@ -13,6 +13,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { PlanejamentoSemanalService, PlanejamentoSemanalData } from '../services/planejamentoSemanalService';
+import { authFetch } from '../utils/authFetch';
 
 export const ONB_MATERIAS: [string, string][] = [
   ['matematica', 'Matemática'],
@@ -106,7 +107,7 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
     let isMounted = true;
     async function carregarPerguntas() {
       try {
-        const res = await fetch('/api/auth/onboarding/perguntas');
+        const res = await authFetch('/api/auth/onboarding/perguntas');
         if (res.ok) {
           const data = await res.json();
           if (isMounted && data?.perguntas?.length) {
@@ -183,17 +184,8 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
       const fd = new FormData();
       fd.append('boletim', file);
 
-      const usuarioId =
-        currentUser?.uid ||
-        currentUser?.email ||
-        localStorage.getItem('gabarita_usuario_id') ||
-        'usuario_padrao';
-
-      const res = await fetch('/api/onboarding/notas/foto', {
+      const res = await authFetch('/api/onboarding/notas/foto', {
         method: 'POST',
-        headers: {
-          'x-usuario-id': usuarioId
-        },
         body: fd
       });
 
@@ -248,22 +240,14 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
     setErrorMsg(null);
 
     try {
-      const usuarioId =
-        currentUser?.uid ||
-        currentUser?.email ||
-        localStorage.getItem('gabarita_usuario_id') ||
-        'usuario_padrao';
-
       const me = parseFloat(String(mediaEscola || '').replace(',', '.'));
 
-      const res = await fetch('/api/onboarding/notas', {
+      const res = await authFetch('/api/onboarding/notas', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'x-usuario-id': usuarioId
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          usuario_id: usuarioId,
           notas,
           origem: modoNotas,
           media_escola: isNaN(me) ? null : me
@@ -318,24 +302,16 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const usuarioId =
-        currentUser?.uid ||
-        currentUser?.email ||
-        localStorage.getItem('gabarita_usuario_id') ||
-        'usuario_padrao';
-
       const payload = {
-        usuario_id: usuarioId,
         email: currentUser?.email,
         nome: currentUser?.displayName,
         respostas
       };
 
-      const res = await fetch('/api/auth/onboarding', {
+      const res = await authFetch('/api/auth/onboarding', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'x-usuario-id': usuarioId
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(payload)
       });
@@ -346,9 +322,7 @@ export const DynamicOnboardingModal: React.FC<DynamicOnboardingModalProps> = ({
 
         let dist = null;
         try {
-          const planoRes = await fetch('/api/onboarding/plano', {
-            headers: { 'x-usuario-id': usuarioId }
-          });
+          const planoRes = await authFetch('/api/onboarding/plano');
           if (planoRes.ok) {
             const planoData = await planoRes.json();
             if (planoData?.com_notas && planoData.distribuicao) {

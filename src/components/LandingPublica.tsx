@@ -1,4 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import Lenis from 'lenis';
+import { SpotlightCursor } from './SpotlightCursor';
+import heroStudentPhoto from '../assets/images/estudante_foco_editorial_1797395542853.jpg';
+import '../styles/landingEditorial.css';
 import { 
   ShieldCheck, 
   Sparkles, 
@@ -31,11 +36,15 @@ import {
   HelpCircle,
   Headphones,
   MessageSquare,
-  Gift
+  Gift,
+  Compass,
+  CheckCheck
 } from 'lucide-react';
 import { MercadoPagoService } from '../services/mercadoPagoService';
 import { PesquisaModal } from './PesquisaModal';
 import { PLANOS_CONFIG, gerarPixEmvComValor } from '../../shared/planos';
+import { auth } from '../firebase';
+import { authFetch, getClientAuthToken } from '../utils/authFetch';
 
 export interface PlanLandingDetail {
   id: 'mensal' | 'trimestral' | 'semestral' | 'anual';
@@ -120,31 +129,112 @@ interface LandingPublicaProps {
   onGoToLogin: (planId?: 'mensal' | 'trimestral' | 'semestral' | 'anual') => void;
   onPaymentSuccess?: (planId: 'mensal' | 'trimestral' | 'semestral' | 'anual', userObj: any) => void;
   onOpenVip?: () => void;
+  onOpenPrivacy?: () => void;
 }
 
 export const LandingPublica: React.FC<LandingPublicaProps> = ({ 
   onGoToLogin, 
   onPaymentSuccess,
-  onOpenVip 
+  onOpenVip,
+  onOpenPrivacy,
 }) => {
   const [showVipModal, setShowVipModal] = useState(false);
   const [showPesquisaModal, setShowPesquisaModal] = useState(false);
   const [vipCodigo, setVipCodigo] = useState('');
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [sessionUser, setSessionUser] = useState<{ uid: string; email?: string; displayName?: string; role?: string } | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
 
-  // Exibe o questionário obrigatório logo na abertura se o usuário ainda não o concluiu e não está autenticado
+  // Verifica sessão real (Firebase ou cookie HttpOnly) antes de exibir o diagnóstico inicial
   useEffect(() => {
-    try {
-      const concluido = localStorage.getItem('gabarita_questionario_concluido') === 'true';
-      const autenticado = localStorage.getItem('vestibularpro_authenticated') === 'true';
-      if (!concluido && !autenticado) {
-        setShowPesquisaModal(true);
+    let active = true;
+    const syncAuthAndPrompt = async () => {
+      let authed = false;
+      if (auth.currentUser) {
+        authed = true;
+        if (active) {
+          setSessionUser({
+            uid: auth.currentUser.uid,
+            email: auth.currentUser.email || undefined,
+            displayName: auth.currentUser.displayName || undefined,
+          });
+          setIsAuthenticated(true);
+        }
+      } else {
+        try {
+          const res = await fetch('/api/auth/me', { credentials: 'include' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.uid && active) {
+              authed = true;
+              setSessionUser({
+                uid: data.uid,
+                email: data.email || undefined,
+                displayName: data.nome || undefined,
+                role: data.role || 'user',
+              });
+              setIsAuthenticated(true);
+            }
+          }
+        } catch {
+          // Visitante não autenticado
+        }
       }
-    } catch (_) {}
+      if (!authed && active) {
+        setIsAuthenticated(false);
+        setSessionUser(null);
+      }
+      try {
+        const concluido = localStorage.getItem('gabarita_questionario_concluido') === 'true';
+        if (!concluido && !authed && active) {
+          setShowPesquisaModal(true);
+        }
+      } catch (_) {}
+    };
+    syncAuthAndPrompt();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Interactive Hero Preview Tab
   const [activePreviewTab, setActivePreviewTab] = useState<'redacao' | 'chat' | 'tri' | 'spotify'>('redacao');
+
+  // 1. Lenis Smooth Scroll with Inertia
+  const lenisRef = useRef<Lenis | null>(null);
+
+  useEffect(() => {
+    const isReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (isReduced) return;
+
+    try {
+      const lenis = new Lenis({
+        duration: 1.15,
+        easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+        orientation: 'vertical',
+        gestureOrientation: 'vertical',
+        smoothWheel: true,
+        touchMultiplier: 1,
+      });
+
+      lenisRef.current = lenis;
+
+      let rafId: number;
+      const raf = (time: number) => {
+        lenis.raf(time);
+        rafId = requestAnimationFrame(raf);
+      };
+      rafId = requestAnimationFrame(raf);
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        lenis.destroy();
+        lenisRef.current = null;
+      };
+    } catch (err) {
+      console.warn('Lenis initialization skipped:', err);
+    }
+  }, []);
 
   // FAQ Accordion State
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
@@ -158,60 +248,162 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
   const [mpCheckoutUrl, setMpCheckoutUrl] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'warning' | 'success'; message: string } | null>(null);
   const [successPayment, setSuccessPayment] = useState(false);
+  const [redeemingVip, setRedeemingVip] = useState(false);
 
-  // Card Form States
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [cardName, setCardName] = useState('ESTUDANTE GABARITA');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvv, setCardCvv] = useState('123');
-  const [cardInstallments, setCardInstallments] = useState('1');
-  const [cardType, setCardType] = useState<'credito' | 'debito'>('credito');
-  const [processingCard, setProcessingCard] = useState(false);
-
-  const handleCardNumberChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    clean = clean.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setCardNumber(clean.substring(0, 19));
-  };
-
-  const handleExpiryChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    if (clean.length >= 3) {
-      clean = clean.substring(0, 2) + '/' + clean.substring(2, 4);
+  // Lenis pause/resume when modals open/close
+  useEffect(() => {
+    const anyModalOpen = Boolean(showVipModal || showPesquisaModal || selectedCheckoutPlan);
+    if (lenisRef.current) {
+      if (anyModalOpen) {
+        lenisRef.current.stop();
+      } else {
+        lenisRef.current.start();
+      }
     }
-    setCardExpiry(clean.substring(0, 5));
+  }, [showVipModal, showPesquisaModal, selectedCheckoutPlan]);
+
+  // Smooth anchor navigation respecting Lenis
+  const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>, targetId: string) => {
+    e.preventDefault();
+    const el = document.getElementById(targetId);
+    if (!el) return;
+    if (lenisRef.current) {
+      lenisRef.current.scrollTo(el, { offset: -70, duration: 1.2 });
+    } else {
+      el.scrollIntoView({ behavior: 'smooth' });
+    }
   };
 
-  const handleProcessarCartaoDireto = () => {
-    if (!selectedCheckoutPlan) return;
-    setProcessingCard(true);
-    setFeedback(null);
-    setTimeout(() => {
-      setProcessingCard(false);
-      handleConfirmApproval(selectedCheckoutPlan);
-    }, 1400);
+  // 2. Ecossistema Completo State: IntersectionObserver for natural DOM flow
+  const [activeEcoStage, setActiveEcoStage] = useState(0);
+  const [isWideAndTall, setIsWideAndTall] = useState(false);
+  const ecoBlockRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    const checkDimensions = () => {
+      const wide = window.innerWidth >= 1100;
+      const tall = window.innerHeight >= 800;
+      setIsWideAndTall(wide && tall);
+    };
+
+    checkDimensions();
+    window.addEventListener('resize', checkDimensions);
+    return () => window.removeEventListener('resize', checkDimensions);
+  }, []);
+
+  useEffect(() => {
+    const observers: IntersectionObserver[] = [];
+    ecoBlockRefs.current.forEach((el, index) => {
+      if (!el) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              setActiveEcoStage(index);
+            }
+          });
+        },
+        {
+          root: null,
+          rootMargin: '-20% 0px -35% 0px',
+          threshold: 0.15,
+        }
+      );
+      observer.observe(el);
+      observers.push(observer);
+    });
+
+    return () => {
+      observers.forEach((obs) => obs.disconnect());
+    };
+  }, [isWideAndTall]);
+
+  const scrollToEcoBlock = (idx: number) => {
+    const el = ecoBlockRefs.current[idx];
+    if (!el) return;
+    if (lenisRef.current) {
+      lenisRef.current.scrollTo(el, { offset: -90, duration: 1.0 });
+    } else {
+      el.scrollIntoView({ behavior: 'smooth' });
+    }
   };
+
+  // 3. Parallax scroll for Hero Living Photography
+  const [scrollY, setScrollY] = useState(0);
+  useEffect(() => {
+    const onScroll = () => setScrollY(window.scrollY);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // 4. Demo Tab Switching with document.startViewTransition + flushSync
+  const handlePreviewTabChange = (newTab: 'redacao' | 'chat' | 'tri' | 'spotify') => {
+    if (newTab === activePreviewTab) return;
+    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
+      (document as any).startViewTransition(() => {
+        flushSync(() => {
+          setActivePreviewTab(newTab);
+        });
+      });
+    } else {
+      setActivePreviewTab(newTab);
+    }
+  };
+
 
   const triggerToast = (type: 'success' | 'error', text: string) => {
     setToastMsg({ type, text });
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  const usarVip = () => {
+  const usarVip = async () => {
     const c = vipCodigo.trim();
     if (!c) {
       triggerToast('error', 'Informe o código institucional fornecido pela sua escola.');
       return;
     }
-    triggerToast('success', 'Código validado! Ativação VIP em andamento...');
-    setTimeout(() => {
+
+    const token = await getClientAuthToken();
+    if (!isAuthenticated && !auth.currentUser && !token) {
+      triggerToast('error', 'Entre ou crie sua conta para vincular o código escolar VIP.');
+      setTimeout(() => {
+        setShowVipModal(false);
+        if (onOpenVip) {
+          onOpenVip();
+        } else {
+          onGoToLogin();
+        }
+      }, 900);
+      return;
+    }
+
+    setRedeemingVip(true);
+    try {
+      const res = await authFetch('/api/vip/resgatar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chave: c, codigo: c }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        triggerToast('error', data?.erro || data?.mensagem || 'Não foi possível validar este código VIP.');
+        return;
+      }
+
+      triggerToast('success', 'Código VIP validado! Acesso institucional liberado.');
       setShowVipModal(false);
-      if (onOpenVip) {
+      if (onPaymentSuccess && sessionUser) {
+        onPaymentSuccess('anual', sessionUser);
+      } else if (onOpenVip) {
         onOpenVip();
       } else {
         onGoToLogin();
       }
-    }, 900);
+    } catch {
+      triggerToast('error', 'Erro ao validar código VIP. Tente novamente.');
+    } finally {
+      setRedeemingVip(false);
+    }
   };
 
   const handleOpenCheckout = (planId: 'mensal' | 'trimestral' | 'semestral' | 'anual') => {
@@ -229,6 +421,15 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
   };
 
   const handleMercadoPagoCheckout = async (plan: PlanLandingDetail) => {
+    const token = await getClientAuthToken();
+    if (!isAuthenticated && !auth.currentUser && !token) {
+      setFeedback({
+        type: 'warning',
+        message: 'Entre ou crie sua conta para vincular a assinatura ao seu usuário e concluir o pagamento no Mercado Pago.'
+      });
+      return;
+    }
+
     setLoadingMpCheckout(true);
     setFeedback(null);
     try {
@@ -236,8 +437,8 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
         planId: plan.id,
         planName: `Gabarita Vestibulares - Plano ${plan.name}`,
         price: plan.price,
-        userEmail: 'estudante@gabarita.app',
-        userName: 'Estudante Gabarita',
+        userEmail: auth.currentUser?.email || sessionUser?.email || undefined,
+        userName: auth.currentUser?.displayName || sessionUser?.displayName || undefined,
       });
 
       const url = res.init_point || res.sandbox_init_point;
@@ -252,41 +453,63 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err?.message || 'Não foi possível iniciar o checkout no Mercado Pago. Utilize a chave PIX direta.'
+        message: err?.message || 'Não foi possível iniciar o checkout no Mercado Pago.'
       });
     } finally {
       setLoadingMpCheckout(false);
     }
   };
 
-  const handleConfirmApproval = (planId: 'mensal' | 'trimestral' | 'semestral' | 'anual') => {
-    setSuccessPayment(true);
-    const userObj = {
-      uid: 'aluno_' + Date.now(),
-      email: 'aluno.vestibular@gabarita.app',
-      displayName: 'Estudante Aprovado',
-      role: 'student',
-      activePlanId: planId,
-      paidAt: new Date().toISOString()
-    };
-    try {
-      localStorage.setItem('vestibularpro_authenticated', 'true');
-      localStorage.setItem('vestibularpro_session_user', JSON.stringify(userObj));
-      localStorage.setItem('vestibularpro_active_plan', planId);
-    } catch (_) {}
+  const handleConfirmApproval = async (planId: 'mensal' | 'trimestral' | 'semestral' | 'anual') => {
+    let realUser: any = auth.currentUser || sessionUser;
+    if (!realUser) {
+      try {
+        const res = await authFetch('/api/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.uid) {
+            realUser = {
+              uid: data.uid,
+              email: data.email,
+              displayName: data.nome || 'Estudante',
+              role: data.role || 'user',
+            };
+          }
+        }
+      } catch {}
+    }
 
+    if (!realUser) {
+      setFeedback({
+        type: 'warning',
+        message: 'Entre na sua conta para concluir a ativação do plano.'
+      });
+      onGoToLogin(planId);
+      return;
+    }
+
+    setSuccessPayment(true);
     triggerToast('success', 'Pagamento aprovado! Bem-vindo ao Gabarita.');
     setTimeout(() => {
       if (onPaymentSuccess) {
-        onPaymentSuccess(planId, userObj);
+        onPaymentSuccess(planId, realUser);
       } else {
         onGoToLogin(planId);
       }
-    }, 1800);
+    }, 1500);
   };
 
   const handleChecarStatusManual = async () => {
     if (!selectedCheckoutPlan) return;
+    const token = await getClientAuthToken();
+    if (!isAuthenticated && !auth.currentUser && !token) {
+      setFeedback({
+        type: 'warning',
+        message: 'Entre na sua conta para validar seu pagamento PIX automaticamente.'
+      });
+      return;
+    }
+
     setCheckingStatus(true);
     setFeedback(null);
 
@@ -315,9 +538,9 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
     }
   };
 
-  // Auto polling em tempo real enquanto o modal estiver aberto
+  // Auto polling em tempo real enquanto o modal estiver aberto (apenas quando autenticado)
   useEffect(() => {
-    if (!selectedCheckoutPlan || successPayment) return;
+    if (!selectedCheckoutPlan || successPayment || !isAuthenticated) return;
     let isMounted = true;
 
     const interval = setInterval(async () => {
@@ -338,7 +561,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       isMounted = false;
       clearInterval(interval);
     };
-  }, [selectedCheckoutPlan, successPayment]);
+  }, [selectedCheckoutPlan, successPayment, isAuthenticated]);
 
   const activePlanObj = selectedCheckoutPlan ? PLAN_PIX_KEYS[selectedCheckoutPlan] : null;
 
@@ -367,6 +590,9 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
 
   return (
     <div className="min-h-screen bg-[#000000] text-[#FAFAFA] selection:bg-blue-600 selection:text-white relative overflow-x-hidden font-sans">
+      {/* Real-time Dark Mode Cursor Spotlight (halo radial ~240px with gentle inertia lerp) */}
+      <SpotlightCursor />
+
       {/* Toast Notification */}
       {toastMsg && (
         <div 
@@ -415,13 +641,43 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             </div>
           </div>
 
-          {/* Center Navigation Links */}
+          {/* Center Navigation Links (with Lenis smooth scroll) */}
           <nav className="hidden md:flex items-center gap-7 text-xs font-semibold text-slate-400">
-            <a href="#recursos" className="hover:text-white transition-colors">Recursos</a>
-            <a href="#como-funciona" className="hover:text-white transition-colors">Como Funciona</a>
-            <a href="#bancas" className="hover:text-white transition-colors">Bancas Oficiais</a>
-            <a href="#planos" className="hover:text-white transition-colors">Planos & Valores</a>
-            <a href="#faq" className="hover:text-white transition-colors">Dúvidas</a>
+            <a 
+              href="#recursos" 
+              onClick={(e) => handleAnchorClick(e, 'recursos')} 
+              className="hover:text-white transition-colors"
+            >
+              Recursos
+            </a>
+            <a 
+              href="#como-funciona" 
+              onClick={(e) => handleAnchorClick(e, 'como-funciona')} 
+              className="hover:text-white transition-colors"
+            >
+              Como Funciona
+            </a>
+            <a 
+              href="#bancas" 
+              onClick={(e) => handleAnchorClick(e, 'bancas')} 
+              className="hover:text-white transition-colors"
+            >
+              Bancas Oficiais
+            </a>
+            <a 
+              href="#planos" 
+              onClick={(e) => handleAnchorClick(e, 'planos')} 
+              className="hover:text-white transition-colors"
+            >
+              Planos & Valores
+            </a>
+            <a 
+              href="#faq" 
+              onClick={(e) => handleAnchorClick(e, 'faq')} 
+              className="hover:text-white transition-colors"
+            >
+              Dúvidas
+            </a>
           </nav>
 
           {/* Action Buttons */}
@@ -429,7 +685,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <button 
               type="button" 
               onClick={() => setShowPesquisaModal(true)}
-              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-blue-300 border border-blue-500/30 hover:bg-blue-500/10 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+              className="editorial-pressable px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-blue-300 border border-blue-500/30 hover:bg-blue-500/10 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
               title="Diagnóstico de Estudos"
             >
               <Target size={13} className="text-blue-400 shrink-0" />
@@ -440,7 +696,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <button 
               type="button" 
               onClick={() => setShowVipModal(true)}
-              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 border border-[#2A3348] hover:border-blue-500/60 hover:text-white hover:bg-blue-500/5 transition-all flex items-center gap-1.5 cursor-pointer"
+              className="editorial-pressable px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 border border-[#2A3348] hover:border-blue-500/60 hover:text-white hover:bg-blue-500/5 transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Key size={13} className="text-amber-400 shrink-0" />
               <span className="hidden sm:inline">Acesso Escolar VIP</span>
@@ -450,7 +706,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <button 
               type="button"
               onClick={() => onGoToLogin()}
-              className="px-4.5 py-2 rounded-xl text-xs font-bold text-white bg-[#1E3A8A] hover:bg-[#2563EB] border border-blue-400/30 shadow-md shadow-blue-900/30 transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              className="editorial-pressable px-4.5 py-2 rounded-xl text-xs font-bold text-white bg-[#1E3A8A] hover:bg-[#2563EB] border border-blue-400/30 shadow-md shadow-blue-900/30 transition-all cursor-pointer flex items-center gap-1.5"
             >
               <span>Entrar</span>
               <ArrowRight size={13} />
@@ -460,50 +716,77 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       </header>
 
       {/* =========================================================================
-          HERO SECTION (High conversion & visual punch)
+          HERO SECTION (High conversion, Living Photography & Diacritic Mask Reveals)
       ========================================================================= */}
-      <section className="relative z-10 pt-12 sm:pt-20 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
+      <section className="relative z-10 pt-10 sm:pt-16 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
         {/* Top Floating Badge */}
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-[11px] sm:text-xs font-semibold mb-6 shadow-sm backdrop-blur-md animate-fade-in">
           <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
           <span>Matriz Oficial Atualizada · ENEM, FUVEST, UNICAMP & UNESP 2026</span>
         </div>
 
-        {/* Impactful Editorial Headline */}
-        <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.08] max-w-4xl mx-auto">
-          Treine exatamente como<br />
-          <span className="bg-gradient-to-r from-blue-400 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
-            a banca oficial corrige.
+        {/* Impactful Editorial Headline with Diacritic-Safe Mask Reveal */}
+        <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.12] max-w-4xl mx-auto">
+          <span className="mask-line-container">
+            <span className="mask-line-reveal" style={{ animationDelay: '80ms' }}>
+              Treine exatamente como
+            </span>
+          </span>
+          <span className="mask-line-container">
+            <span className="mask-line-reveal bg-gradient-to-r from-blue-400 via-sky-300 to-indigo-300 bg-clip-text text-transparent" style={{ animationDelay: '220ms' }}>
+              a banca oficial corrige.
+            </span>
           </span>
         </h1>
 
         {/* Clear Subtitle */}
-        <p className="mt-6 text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
+        <p className="mt-5 text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
           Redação corrigida competência por competência, IA de vestibular 24h, simulados com régua TRI calibrada e ambiente sonoro com letras sincronizadas.
         </p>
 
-        {/* CTA Buttons */}
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5 max-w-md mx-auto">
-          <button 
-            type="button"
-            onClick={() => handleOpenCheckout('semestral')}
-            className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-gradient-to-r from-[#1E3A8A] via-[#2563EB] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] text-white text-sm font-bold shadow-xl shadow-blue-600/25 border border-blue-400/40 transition-all transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Sparkles size={16} className="text-sky-300" />
-            <span>Começar Agora — Plano Semestral</span>
-          </button>
+        {/* Hero Living Photography Editorial Showcase Frame */}
+        <div className="relative mx-auto max-w-4xl mt-8 rounded-3xl overflow-hidden border border-[#1E2534] shadow-2xl bg-[#090D15]">
+          <div className="relative h-[280px] sm:h-[380px] lg:h-[420px] overflow-hidden">
+            <img
+              src={heroStudentPhoto}
+              alt="Estudante concentrado estudando com caderno e iluminação suave"
+              className="hero-living-photo w-full h-full object-cover object-center filter brightness-[0.85] contrast-[1.04]"
+              style={{
+                transform: `translate3d(0, ${Math.min(scrollY * 0.06, 25)}px, 0)`,
+              }}
+              loading="eager"
+            />
+            {/* Multi-layered dark vignette blending into the Gabarita dark palette */}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#000000] via-[#000000]/40 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#000000]/60 via-transparent to-[#000000]" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#000000]/80 via-transparent to-[#000000]/80" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,#000000_90%)]" />
 
-          <a 
-            href="#planos"
-            className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#10141D] hover:bg-[#1A2130] text-slate-300 hover:text-white text-sm font-semibold border border-[#1E2534] hover:border-slate-500/50 transition-all flex items-center justify-center gap-1.5"
-          >
-            <span>Ver todos os 4 planos</span>
-            <ChevronDown size={14} />
-          </a>
+            {/* Overlaid CTA Action Bar floating safely in foreground */}
+            <div className="absolute inset-x-0 bottom-6 sm:bottom-8 flex flex-col sm:flex-row items-center justify-center gap-3.5 px-4 z-10">
+              <button 
+                type="button"
+                onClick={() => handleOpenCheckout('semestral')}
+                className="editorial-pressable w-full sm:w-auto px-7 py-3.5 rounded-xl bg-gradient-to-r from-[#1E3A8A] via-[#2563EB] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] text-white text-sm font-bold shadow-xl shadow-blue-600/30 border border-blue-400/40 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Sparkles size={16} className="text-sky-300" />
+                <span>Começar Agora — Plano Semestral</span>
+              </button>
+
+              <a 
+                href="#planos"
+                onClick={(e) => handleAnchorClick(e, 'planos')}
+                className="editorial-pressable w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#10141D]/90 backdrop-blur-md hover:bg-[#1A2130] text-slate-300 hover:text-white text-sm font-semibold border border-[#1E2534] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>Ver todos os 4 planos</span>
+                <ChevronDown size={14} />
+              </a>
+            </div>
+          </div>
         </div>
 
         {/* Trust Badges Bar */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-4 sm:gap-7 text-[11px] sm:text-xs text-slate-400">
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-4 sm:gap-7 text-[11px] sm:text-xs text-slate-400">
           <div className="flex items-center gap-1.5">
             <Lock size={13} className="text-emerald-400" />
             <span>Ambiente Seguro SSL 256-bit</span>
@@ -519,15 +802,15 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
         </div>
 
         {/* =========================================================================
-            INTERACTIVE PREVIEW SHOWCASE (CorrigeBot, VestBot, TRI, Spotify)
+            INTERACTIVE PREVIEW SHOWCASE with document.startViewTransition
         ========================================================================= */}
         <div className="mt-14 max-w-5xl mx-auto bg-[#10141D] border border-[#1E2534] rounded-2xl shadow-2xl p-4 sm:p-7 text-left">
-          {/* Tab Switcher */}
+          {/* Tab Switcher with View Transitions & Tactile Press */}
           <div className="flex items-center gap-1.5 sm:gap-2 pb-4 border-b border-[#1E2534] overflow-x-auto no-scrollbar">
             <button
               type="button"
-              onClick={() => setActivePreviewTab('redacao')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              onClick={() => handlePreviewTabChange('redacao')}
+              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'redacao'
                   ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
                   : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
@@ -540,8 +823,8 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
 
             <button
               type="button"
-              onClick={() => setActivePreviewTab('chat')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              onClick={() => handlePreviewTabChange('chat')}
+              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'chat'
                   ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
                   : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
@@ -553,8 +836,8 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
 
             <button
               type="button"
-              onClick={() => setActivePreviewTab('tri')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              onClick={() => handlePreviewTabChange('tri')}
+              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'tri'
                   ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
                   : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
@@ -566,8 +849,8 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
 
             <button
               type="button"
-              onClick={() => setActivePreviewTab('spotify')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              onClick={() => handlePreviewTabChange('spotify')}
+              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'spotify'
                   ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
                   : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
@@ -578,126 +861,129 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             </button>
           </div>
 
-          {/* Tab 1: CorrigeBot Redação */}
-          {activePreviewTab === 'redacao' && (
-            <div className="pt-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0A0D14] p-3.5 rounded-xl border border-[#1E2534]">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">Simulação Oficial ENEM</span>
-                  <h4 className="text-sm font-bold text-white">Tema: Desafios para a valorização de comunidades tradicionais</h4>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-black text-sm">
-                    960 / 1000
+          {/* Dedicated View Transition Container Panel */}
+          <div className="editorial-demo-panel">
+            {/* Tab 1: CorrigeBot Redação */}
+            {activePreviewTab === 'redacao' && (
+              <div className="demo-content-enter pt-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0A0D14] p-3.5 rounded-xl border border-[#1E2534]">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">Simulação Oficial ENEM</span>
+                    <h4 className="text-sm font-bold text-white">Tema: Desafios para a valorização de comunidades tradicionais</h4>
                   </div>
-                  <span className="text-[11px] text-slate-400">Nota Estimada</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-black text-sm">
+                      960 / 1000
+                    </div>
+                    <span className="text-[11px] text-slate-400">Nota Estimada</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="lg:col-span-2 p-4 bg-[#0A0D14] rounded-xl border border-[#1E2534] font-mono text-xs leading-relaxed text-slate-300 space-y-2">
+                    <p>
+                      <span className="bg-blue-950/70 text-blue-200 px-1 py-0.5 rounded border border-blue-500/30">Na perspectiva do sociólogo Zygmunt Bauman</span>, a fragilização das relações coletivas gera a invisibilidade dos povos originários...
+                    </p>
+                    <p>
+                      Torna-se imperativo, portanto, que o Ministério dos Povos Indígenas, <span className="bg-emerald-950/70 text-emerald-200 px-1 py-0.5 rounded border border-emerald-500/30">em articulação com os Governos Estaduais</span>, promova a demarcação e a proteção contínua dos territórios...
+                    </p>
+                    <div className="text-[10px] text-slate-500 font-sans pt-2 border-t border-[#1E2534] flex items-center gap-2">
+                      <CheckCircle2 size={12} className="text-emerald-400" />
+                      <span>Todas as 5 competências do espelho Inep avaliadas com justificativa linha por linha.</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">C1 - Gramática Formal</span>
+                      <span className="font-bold text-emerald-400">200 / 200</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">C2 - Tema e Repertório</span>
+                      <span className="font-bold text-emerald-400">200 / 200</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">C3 - Projeto de Texto</span>
+                      <span className="font-bold text-amber-400">160 / 200</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">C4 - Coesão e Conectivos</span>
+                      <span className="font-bold text-emerald-400">200 / 200</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">C5 - Proposta de Intervenção</span>
+                      <span className="font-bold text-emerald-400">200 / 200</span>
+                    </div>
+                  </div>
                 </div>
               </div>
+            )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="lg:col-span-2 p-4 bg-[#0A0D14] rounded-xl border border-[#1E2534] font-mono text-xs leading-relaxed text-slate-300 space-y-2">
-                  <p>
-                    <span className="bg-blue-950/70 text-blue-200 px-1 py-0.5 rounded border border-blue-500/30">Na perspectiva do sociólogo Zygmunt Bauman</span>, a fragilização das relações coletivas gera a invisibilidade dos povos originários...
+            {/* Tab 2: VestBot IA 24h */}
+            {activePreviewTab === 'chat' && (
+              <div className="demo-content-enter pt-5 space-y-3">
+                <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center text-xs font-bold">V</div>
+                    <span className="text-xs font-bold text-white">VestBot Especialista</span>
+                    <span className="text-[10px] text-slate-500 ml-auto">FUVEST 1ª Fase · Física</span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    "Para calcular a aceleração no plano inclinado com atrito cinético de 0,2 e inclinação de 30°, basta decompor o peso: <code className="bg-[#151A24] px-1 py-0.5 rounded text-blue-300">a = g · (sen 30° - μ · cos 30°)</code>. Substituindo: <strong className="text-white">a ≈ 3,27 m/s²</strong>."
                   </p>
-                  <p>
-                    Torna-se imperativo, portanto, que o Ministério dos Povos Indígenas, <span className="bg-emerald-950/70 text-emerald-200 px-1 py-0.5 rounded border border-emerald-500/30">em articulação com os Governos Estaduais</span>, promova a demarcação e a proteção contínua dos territórios...
-                  </p>
-                  <div className="text-[10px] text-slate-500 font-sans pt-2 border-t border-[#1E2534] flex items-center gap-2">
-                    <CheckCircle2 size={12} className="text-emerald-400" />
-                    <span>Todas as 5 competências do espelho Inep avaliadas com justificativa linha por linha.</span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
-                    <span className="text-slate-300 font-medium">C1 - Gramática Formal</span>
-                    <span className="font-bold text-emerald-400">200 / 200</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
-                    <span className="text-slate-300 font-medium">C2 - Tema e Repertório</span>
-                    <span className="font-bold text-emerald-400">200 / 200</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
-                    <span className="text-slate-300 font-medium">C3 - Projeto de Texto</span>
-                    <span className="font-bold text-amber-400">160 / 200</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
-                    <span className="text-slate-300 font-medium">C4 - Coesão e Conectivos</span>
-                    <span className="font-bold text-emerald-400">200 / 200</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex items-center justify-between text-xs">
-                    <span className="text-slate-300 font-medium">C5 - Proposta de Intervenção</span>
-                    <span className="font-bold text-emerald-400">200 / 200</span>
+                  <div className="text-[11px] text-blue-400 flex items-center gap-1 font-semibold pt-1">
+                    <span>💡 Dica da Banca: Fique atento ao valor adotado para a gravidade na capa do exame!</span>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Tab 2: VestBot IA 24h */}
-          {activePreviewTab === 'chat' && (
-            <div className="pt-5 space-y-3">
-              <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center text-xs font-bold">V</div>
-                  <span className="text-xs font-bold text-white">VestBot Especialista</span>
-                  <span className="text-[10px] text-slate-500 ml-auto">FUVEST 1ª Fase · Física</span>
+            {/* Tab 3: Diagnóstico TRI */}
+            {activePreviewTab === 'tri' && (
+              <div className="demo-content-enter pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Matemática e Tecnologias</span>
+                  <div className="text-xl font-black text-white">842,5 <small className="text-xs font-normal text-emerald-400">TRI</small></div>
+                  <p className="text-[11px] text-slate-400">Consistência alta: acertou 39/45 sem chutes em questões difíceis.</p>
                 </div>
-                <p className="text-xs text-slate-300">
-                  "Para calcular a aceleração no plano inclinado com atrito cinético de 0,2 e inclinação de 30°, basta decompor o peso: <code className="bg-[#151A24] px-1 py-0.5 rounded text-blue-300">a = g · (sen 30° - μ · cos 30°)</code>. Substituindo: <strong className="text-white">a ≈ 3,27 m/s²</strong>."
-                </p>
-                <div className="text-[11px] text-blue-400 flex items-center gap-1 font-semibold pt-1">
-                  <span>💡 Dica da Banca: Fique atento ao valor adotado para a gravidade na capa do exame!</span>
+
+                <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Ciências da Natureza</span>
+                  <div className="text-xl font-black text-white">765,8 <small className="text-xs font-normal text-amber-400">TRI</small></div>
+                  <p className="text-[11px] text-slate-400">Ponto de melhoria detectado: Termodinâmica e Eletrodinâmica.</p>
+                </div>
+
+                <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Linguagens & Códigos</span>
+                  <div className="text-xl font-black text-white">712,4 <small className="text-xs font-normal text-blue-400">TRI</small></div>
+                  <p className="text-[11px] text-slate-400">Desempenho excelente em Interpretação e Artes Modernistas.</p>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Tab 3: Diagnóstico TRI */}
-          {activePreviewTab === 'tri' && (
-            <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
-                <span className="text-[10px] text-slate-400 uppercase font-bold">Matemática e Tecnologias</span>
-                <div className="text-xl font-black text-white">842,5 <small className="text-xs font-normal text-emerald-400">TRI</small></div>
-                <p className="text-[11px] text-slate-400">Consistência alta: acertou 39/45 sem chutes em questões difíceis.</p>
-              </div>
-
-              <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
-                <span className="text-[10px] text-slate-400 uppercase font-bold">Ciências da Natureza</span>
-                <div className="text-xl font-black text-white">765,8 <small className="text-xs font-normal text-amber-400">TRI</small></div>
-                <p className="text-[11px] text-slate-400">Ponto de melhoria detectado: Termodinâmica e Eletrodinâmica.</p>
-              </div>
-
-              <div className="p-3.5 bg-[#0A0D14] rounded-xl border border-[#1E2534] space-y-1">
-                <span className="text-[10px] text-slate-400 uppercase font-bold">Linguagens & Códigos</span>
-                <div className="text-xl font-black text-white">712,4 <small className="text-xs font-normal text-blue-400">TRI</small></div>
-                <p className="text-[11px] text-slate-400">Desempenho excelente em Interpretação e Artes Modernistas.</p>
-              </div>
-            </div>
-          )}
-
-          {/* Tab 4: Spotify & Letras */}
-          {activePreviewTab === 'spotify' && (
-            <div className="pt-5 p-4 bg-[#0A0D14] rounded-xl border border-[#1E2534] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-xl bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center font-bold text-xl shrink-0">
-                  <Headphones size={24} />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white flex items-center gap-2">
-                    <span>Lo-Fi Beats & Concentração Profunda</span>
-                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-[#1DB954]/20 text-[#1DB954] font-bold">CONECTADO</span>
+            {/* Tab 4: Spotify & Letras */}
+            {activePreviewTab === 'spotify' && (
+              <div className="demo-content-enter pt-5 p-4 bg-[#0A0D14] rounded-xl border border-[#1E2534] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center font-bold text-xl shrink-0">
+                    <Headphones size={24} />
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">Letras sincronizadas em tempo real para manter o ritmo sem distrações.</p>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                      <span>Lo-Fi Beats & Concentração Profunda</span>
+                      <span className="px-1.5 py-0.5 rounded text-[9px] bg-[#1DB954]/20 text-[#1DB954] font-bold">CONECTADO</span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">Letras sincronizadas em tempo real para manter o ritmo sem distrações.</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[#1DB954] text-xs font-bold">
+                  <span className="w-2 h-2 rounded-full bg-[#1DB954] animate-pulse" />
+                  <span>Timer Pomodoro Integrado</span>
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 text-[#1DB954] text-xs font-bold">
-                <span className="w-2 h-2 rounded-full bg-[#1DB954] animate-pulse" />
-                <span>Timer Pomodoro Integrado</span>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </section>
 
@@ -728,88 +1014,537 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
       </section>
 
       {/* =========================================================================
-          FEATURES SECTION (BENTO GRID)
+          ECOSSISTEMA COMPLETO: FLUXO NATURAL COM PIN SOMENTE NA ILUSTRAÇÃO LATERAL
       ========================================================================= */}
-      <section id="recursos" className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="text-center max-w-3xl mx-auto mb-14">
-          <h2 className="text-xs font-bold uppercase tracking-widest text-blue-400 mb-2">Ecossistema Completo</h2>
-          <h3 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            Tudo o que você precisa para a aprovação.
+      <section id="recursos" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+        {/* Section Header */}
+        <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
+          <span className="text-xs font-bold uppercase tracking-widest text-blue-400 mb-2 inline-block">
+            Ecossistema Completo
+          </span>
+          <h3 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight">
+            <span className="mask-line-container">
+              <span className="mask-line-reveal">
+                Tudo o que você precisa para a aprovação.
+              </span>
+            </span>
           </h3>
-          <p className="text-sm sm:text-base text-slate-400 mt-3">
-            Ferramentas calibradas por professores especialistas para substituir o estudo genérico pelo método de alto rendimento.
+          <p className="text-sm sm:text-base text-slate-400 mt-3 leading-relaxed">
+            Quatro ferramentas calibradas por professores especialistas para substituir o estudo genérico pelo método de alto rendimento.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          {/* Feature 1 */}
-          <div className="p-6 rounded-2xl bg-[#10141D] border border-[#1E2534] hover:border-blue-500/40 transition-all flex flex-col justify-between group">
-            <div className="space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center font-bold group-hover:scale-110 transition-transform">
-                <FileText size={20} />
+        {/* 
+          CONDITIONAL VIEW:
+          1) Desktop largo e alto (>=1100px width && >=800px height):
+             Coluna esquerda com 4 blocos completos em fluxo natural no DOM.
+             Coluna direita com pin sticky self-start abaixo da navbar que muda com IntersectionObserver.
+          2) Telas baixas ou estreitas (<1100px ou <800px):
+             Grid 2x2 com cards completos, altura auto, sem sticky.
+        */}
+        {isWideAndTall ? (
+          <div className="grid grid-cols-12 gap-8 lg:gap-12 items-start relative">
+            {/* Left Column (7 cols): 4 Complete, Fully Legible Resource Blocks in Natural DOM Sequence */}
+            <div className="col-span-7 space-y-10">
+              {/* Resource 0: CorrigeBot Redação */}
+              <div 
+                ref={(el) => { ecoBlockRefs.current[0] = el; }}
+                className={`p-7 sm:p-8 rounded-3xl bg-[#10141D] border transition-all duration-300 ${
+                  activeEcoStage === 0 
+                    ? 'border-blue-500/80 shadow-xl shadow-blue-900/20 ring-1 ring-blue-500/20' 
+                    : 'border-[#1E2534] hover:border-slate-600/50'
+                }`}
+              >
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-xs font-bold uppercase tracking-wider mb-4">
+                  <FileText size={13} className="text-blue-400" />
+                  <span>01 · Espelho Oficial Nota 1000</span>
+                </div>
+                <h4 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  CorrigeBot Redação
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mt-2.5">
+                  Envie o texto digitado ou faça transcrição por voz. Avaliação nota a nota com sugestões práticas de repertório e coesão fundamentadas nas 5 competências oficiais do ENEM, FUVEST, UNICAMP e UNESP.
+                </p>
+                <div className="space-y-2.5 pt-4 text-xs text-slate-300 font-medium border-t border-[#1E2534] mt-5">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Régua oficial do ENEM e principais bancas paulistas</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Espelho pedagógico e apontamento gramatical linha a linha</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Sugestões de conectivos e ampliação de repertório sociocultural</span>
+                  </div>
+                </div>
+                <div className="pt-6">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCheckout('semestral')}
+                    className="editorial-pressable px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/30 flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Sparkles size={14} className="text-sky-300" />
+                    <span>Experimentar CorrigeBot no Semestral</span>
+                  </button>
+                </div>
               </div>
-              <h4 className="text-base font-bold text-white">CorrigeBot Redação</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Envie o texto digitado ou faça transcrição por voz. Avaliação nota a nota com sugestões práticas de repertório e coesão.
-              </p>
-            </div>
-            <div className="pt-4 text-[11px] font-semibold text-blue-400 flex items-center gap-1">
-              <span>Espelho oficial 1000</span>
-              <ChevronRight size={13} />
-            </div>
-          </div>
 
-          {/* Feature 2 */}
-          <div className="p-6 rounded-2xl bg-[#10141D] border border-[#1E2534] hover:border-blue-500/40 transition-all flex flex-col justify-between group">
-            <div className="space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center font-bold group-hover:scale-110 transition-transform">
-                <BrainCircuit size={20} />
+              {/* Resource 1: VestBot Especialista */}
+              <div 
+                ref={(el) => { ecoBlockRefs.current[1] = el; }}
+                className={`p-7 sm:p-8 rounded-3xl bg-[#10141D] border transition-all duration-300 ${
+                  activeEcoStage === 1 
+                    ? 'border-indigo-500/80 shadow-xl shadow-indigo-900/20 ring-1 ring-indigo-500/20' 
+                    : 'border-[#1E2534] hover:border-slate-600/50'
+                }`}
+              >
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/60 border border-indigo-500/30 text-indigo-300 text-xs font-bold uppercase tracking-wider mb-4">
+                  <BrainCircuit size={13} className="text-indigo-400" />
+                  <span>02 · Tutor IA Especialista 24h</span>
+                </div>
+                <h4 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  VestBot Especialista
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mt-2.5">
+                  Tire dúvidas de exatas, biológicas e humanas a qualquer hora. Ele não entrega respostas genéricas prontas: ensina o passo a passo com raciocínio dedutivo e no padrão de exigência da sua banca.
+                </p>
+                <div className="space-y-2.5 pt-4 text-xs text-slate-300 font-medium border-t border-[#1E2534] mt-5">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-400 shrink-0" />
+                    <span>Fórmulas explicadas passo a passo com resolução comentada</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-400 shrink-0" />
+                    <span>Memória contextual contínua para tirar dúvidas encadeadas</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-400 shrink-0" />
+                    <span>Dicas cirúrgicas de como a banca formula pegadinhas</span>
+                  </div>
+                </div>
+                <div className="pt-6">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCheckout('semestral')}
+                    className="editorial-pressable px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/30 flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    <BrainCircuit size={14} className="text-sky-300" />
+                    <span>Tirar Dúvidas com o VestBot</span>
+                  </button>
+                </div>
               </div>
-              <h4 className="text-base font-bold text-white">VestBot Especialista</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Tire dúvidas de exatas, humanas e biológicas a qualquer hora. Ele não dá respostas genéricas: ensina a pensar como a banca quer.
-              </p>
-            </div>
-            <div className="pt-4 text-[11px] font-semibold text-indigo-400 flex items-center gap-1">
-              <span>Memória contínua</span>
-              <ChevronRight size={13} />
-            </div>
-          </div>
 
-          {/* Feature 3 */}
-          <div className="p-6 rounded-2xl bg-[#10141D] border border-[#1E2534] hover:border-blue-500/40 transition-all flex flex-col justify-between group">
-            <div className="space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center font-bold group-hover:scale-110 transition-transform">
-                <Target size={20} />
+              {/* Resource 2: Diagnóstico TRI Real */}
+              <div 
+                ref={(el) => { ecoBlockRefs.current[2] = el; }}
+                className={`p-7 sm:p-8 rounded-3xl bg-[#10141D] border transition-all duration-300 ${
+                  activeEcoStage === 2 
+                    ? 'border-sky-500/80 shadow-xl shadow-sky-900/20 ring-1 ring-sky-500/20' 
+                    : 'border-[#1E2534] hover:border-slate-600/50'
+                }`}
+              >
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-950/60 border border-sky-500/30 text-sky-300 text-xs font-bold uppercase tracking-wider mb-4">
+                  <Target size={13} className="text-sky-400" />
+                  <span>03 · Régua Calibrada Inep</span>
+                </div>
+                <h4 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  Diagnóstico TRI Real
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mt-2.5">
+                  Descubra sua nota real calculada pela Teoria de Resposta ao Item. Pare de perder pontos preciosos por inconsistência pedagógica e acertos aleatórios por chute.
+                </p>
+                <div className="space-y-2.5 pt-4 text-xs text-slate-300 font-medium border-t border-[#1E2534] mt-5">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-sky-400 shrink-0" />
+                    <span>Cálculo real de consistência pedagógica e discriminação de itens</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-sky-400 shrink-0" />
+                    <span>Mapeamento exato de temas com baixa retenção para revisão</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-sky-400 shrink-0" />
+                    <span>Comparativo direto com notas de corte do Sisu e cotas</span>
+                  </div>
+                </div>
+                <div className="pt-6">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCheckout('semestral')}
+                    className="editorial-pressable px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/30 flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Target size={14} className="text-sky-300" />
+                    <span>Calibrar Minha Nota TRI</span>
+                  </button>
+                </div>
               </div>
-              <h4 className="text-base font-bold text-white">Diagnóstico TRI Real</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Descubra sua nota real calculada pela Teoria de Resposta ao Item. Pare de perder pontos preciosos por inconsistência pedagógica.
-              </p>
-            </div>
-            <div className="pt-4 text-[11px] font-semibold text-sky-400 flex items-center gap-1">
-              <span>Mapeamento de fraquezas</span>
-              <ChevronRight size={13} />
-            </div>
-          </div>
 
-          {/* Feature 4 */}
-          <div className="p-6 rounded-2xl bg-[#10141D] border border-[#1E2534] hover:border-emerald-500/40 transition-all flex flex-col justify-between group">
-            <div className="space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold group-hover:scale-110 transition-transform">
-                <Headphones size={20} />
+              {/* Resource 3: Foco Musical & Letras */}
+              <div 
+                ref={(el) => { ecoBlockRefs.current[3] = el; }}
+                className={`p-7 sm:p-8 rounded-3xl bg-[#10141D] border transition-all duration-300 ${
+                  activeEcoStage === 3 
+                    ? 'border-emerald-500/80 shadow-xl shadow-emerald-900/20 ring-1 ring-emerald-500/20' 
+                    : 'border-[#1E2534] hover:border-slate-600/50'
+                }`}
+              >
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs font-bold uppercase tracking-wider mb-4">
+                  <Headphones size={13} className="text-emerald-400" />
+                  <span>04 · Spotify Connect & LRCLIB</span>
+                </div>
+                <h4 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  Foco Musical & Letras
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mt-2.5">
+                  Integração nativa Spotify com playlists curadas para foco profundo, bloqueio de distrações sonoras e letras sincronizadas em tempo real via LRCLIB sem abrir abas adicionais.
+                </p>
+                <div className="space-y-2.5 pt-4 text-xs text-slate-300 font-medium border-t border-[#1E2534] mt-5">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Lo-Fi Beats, Ondas Alfa e Sons Binaurais para concentração profunda</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Letras sincronizadas verso a verso com timer Pomodoro integrado</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Controle de playback e volume direto no app sem distrações externas</span>
+                  </div>
+                </div>
+                <div className="pt-6">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCheckout('semestral')}
+                    className="editorial-pressable px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-900/30 flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Headphones size={14} className="text-sky-300" />
+                    <span>Estudar com Música & Foco</span>
+                  </button>
+                </div>
               </div>
-              <h4 className="text-base font-bold text-white">Foco Musical & Letras</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Integração Spotify com playlists curadas para foco intenso, bloqueio de distrações sonoras e letras sincronizadas com LRCLIB.
-              </p>
             </div>
-            <div className="pt-4 text-[11px] font-semibold text-emerald-400 flex items-center gap-1">
-              <span>Spotify Connect</span>
-              <ChevronRight size={13} />
+
+            {/* Right Column (5 cols): Pin SOMENTE na ilustração lateral direita */}
+            <div className="col-span-5 sticky top-28 self-start">
+              {/* Quick stage selector pill nav */}
+              <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#10141D] border border-[#1E2534] mb-3">
+                {[
+                  { label: 'CorrigeBot', idx: 0, icon: FileText },
+                  { label: 'VestBot', idx: 1, icon: BrainCircuit },
+                  { label: 'TRI Real', idx: 2, icon: Target },
+                  { label: 'Spotify', idx: 3, icon: Headphones },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const isCurrent = activeEcoStage === item.idx;
+                  return (
+                    <button
+                      key={item.idx}
+                      type="button"
+                      onClick={() => scrollToEcoBlock(item.idx)}
+                      className={`editorial-pressable flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                        isCurrent
+                          ? 'bg-blue-600 text-white shadow-md'
+                          : 'text-slate-400 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <Icon size={12} />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Dynamic Contextual Illustration Card responding to activeEcoStage */}
+              <div className="p-6 bg-[#10141D] rounded-3xl border border-[#1E2534] shadow-2xl relative overflow-hidden transition-all duration-300">
+                <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+
+                {activeEcoStage === 0 && (
+                  <div className="space-y-4 animate-in fade-in duration-300">
+                    <div className="flex items-center justify-between border-b border-[#1E2534] pb-3">
+                      <div className="flex items-center gap-2">
+                        <FileText size={16} className="text-blue-400" />
+                        <span className="text-xs font-bold text-white">Espelho Oficial ENEM · Redação</span>
+                      </div>
+                      <div className="px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-black text-xs">
+                        960 / 1000 pts
+                      </div>
+                    </div>
+                    <div className="space-y-2 text-xs text-slate-300 font-mono bg-[#090D15] p-3.5 rounded-xl border border-[#1A2232]">
+                      <p className="leading-relaxed">
+                        "Na concepção do filósofo <span className="text-blue-300 bg-blue-950/80 px-1 py-0.5 rounded border border-blue-500/40">Jürgen Habermas</span>, a ação comunicativa constitui o pilar da esfera pública democrática..."
+                      </p>
+                      <p className="leading-relaxed">
+                        "Infere-se, portanto, a necessidade de intervenção do <span className="text-emerald-300 bg-emerald-950/80 px-1 py-0.5 rounded border border-emerald-500/40">Poder Executivo Federal</span> para assegurar a efetividade cidadã..."
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex justify-between">
+                        <span className="text-slate-400">C1 · Gramática</span>
+                        <span className="font-bold text-emerald-400">200/200</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex justify-between">
+                        <span className="text-slate-400">C2 · Repertório</span>
+                        <span className="font-bold text-emerald-400">200/200</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex justify-between">
+                        <span className="text-slate-400">C3 · Projeto</span>
+                        <span className="font-bold text-amber-400">160/200</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[#151A24] border border-[#1E2534] flex justify-between">
+                        <span className="text-slate-400">C5 · Proposta</span>
+                        <span className="font-bold text-emerald-400">200/200</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeEcoStage === 1 && (
+                  <div className="space-y-4 animate-in fade-in duration-300">
+                    <div className="flex items-center justify-between border-b border-[#1E2534] pb-3">
+                      <div className="flex items-center gap-2">
+                        <BrainCircuit size={16} className="text-indigo-400" />
+                        <span className="text-xs font-bold text-white">VestBot · FUVEST 1ª Fase · Física</span>
+                      </div>
+                      <span className="text-[10px] text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-500/30 font-semibold">Tutor IA Ativo</span>
+                    </div>
+                    <div className="space-y-3">
+                      <div className="p-3 rounded-xl bg-[#090D15] border border-[#1E2534] text-xs text-slate-300 space-y-1">
+                        <span className="text-[10px] text-slate-400 font-bold uppercase">Estudante:</span>
+                        <p>"Como decomponho as forças em um plano inclinado com atrito de 0,2 e ângulo de 30°?"</p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-[#0E1524] border border-blue-500/30 text-xs text-slate-200 space-y-2">
+                        <div className="flex items-center gap-1.5 text-blue-400 font-bold text-[11px]">
+                          <span>💡 Resolução Guiada VestBot:</span>
+                        </div>
+                        <p className="leading-relaxed">
+                          Basta isolar a componente tangencial do peso e subtrair a força de atrito: <code className="bg-[#1A2338] px-1.5 py-0.5 rounded text-sky-300 font-mono">P_x - F_at = m · a</code>.
+                        </p>
+                        <p className="font-mono text-emerald-300 text-[11px] bg-[#0A101C] p-2 rounded border border-emerald-500/20">
+                          a = g · (sen 30° - μ · cos 30°) ≈ 10 · (0,5 - 0,2 · 0,866) ≈ 3,27 m/s²
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeEcoStage === 2 && (
+                  <div className="space-y-4 animate-in fade-in duration-300">
+                    <div className="flex items-center justify-between border-b border-[#1E2534] pb-3">
+                      <div className="flex items-center gap-2">
+                        <Target size={16} className="text-sky-400" />
+                        <span className="text-xs font-bold text-white">Relatório de Calibração TRI</span>
+                      </div>
+                      <span className="text-[10px] text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-500/30 font-semibold">Alta Coerência</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="p-3 bg-[#090D15] rounded-xl border border-[#1E2534]">
+                        <span className="text-[10px] text-slate-400 uppercase font-bold">Matemática</span>
+                        <div className="text-lg font-black text-white mt-1">842,5</div>
+                        <span className="text-[9px] text-emerald-400 font-semibold">39/45 Acertos</span>
+                      </div>
+                      <div className="p-3 bg-[#090D15] rounded-xl border border-[#1E2534]">
+                        <span className="text-[10px] text-slate-400 uppercase font-bold">Natureza</span>
+                        <div className="text-lg font-black text-white mt-1">765,8</div>
+                        <span className="text-[9px] text-amber-400 font-semibold">34/45 Acertos</span>
+                      </div>
+                      <div className="p-3 bg-[#090D15] rounded-xl border border-[#1E2534]">
+                        <span className="text-[10px] text-slate-400 uppercase font-bold">Linguagens</span>
+                        <div className="text-lg font-black text-white mt-1">712,4</div>
+                        <span className="text-[9px] text-blue-400 font-semibold">37/45 Acertos</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0E1524] border border-[#1E2534] flex items-center justify-between text-xs">
+                      <span className="text-slate-300 font-medium">Índice Anti-Chute Pedagógico</span>
+                      <span className="text-emerald-400 font-bold">94,2% (Ótimo)</span>
+                    </div>
+                  </div>
+                )}
+
+                {activeEcoStage === 3 && (
+                  <div className="space-y-4 animate-in fade-in duration-300">
+                    <div className="flex items-center justify-between border-b border-[#1E2534] pb-3">
+                      <div className="flex items-center gap-2">
+                        <Headphones size={16} className="text-emerald-400" />
+                        <span className="text-xs font-bold text-white">Spotify Study Hub · Lo-Fi Beats</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[#1DB954] text-[10px] font-bold">
+                        <span className="w-2 h-2 rounded-full bg-[#1DB954] animate-pulse" />
+                        <span>CONECTADO</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3.5 bg-[#090D15] p-3.5 rounded-xl border border-[#1E2534]">
+                      <div className="w-12 h-12 rounded-xl bg-[#1DB954]/20 text-[#1DB954] flex items-center justify-center font-bold text-lg shrink-0">
+                        <Headphones size={22} />
+                      </div>
+                      <div className="flex-1 overflow-hidden">
+                        <div className="text-xs font-bold text-white truncate">Deep Work & Alfa Waves - 432Hz</div>
+                        <div className="text-[10px] text-slate-400 truncate">Sessão Pomodoro: 25 min</div>
+                      </div>
+                      <div className="flex items-end gap-1 h-6 shrink-0">
+                        <span className="w-1 bg-[#1DB954] rounded-full animate-pulse h-4" />
+                        <span className="w-1 bg-[#1DB954] rounded-full animate-pulse h-6" style={{ animationDelay: '150ms' }} />
+                        <span className="w-1 bg-[#1DB954] rounded-full animate-pulse h-3" style={{ animationDelay: '300ms' }} />
+                        <span className="w-1 bg-[#1DB954] rounded-full animate-pulse h-5" style={{ animationDelay: '450ms' }} />
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0E1524] border border-[#1E2534] text-xs text-slate-300 space-y-1">
+                      <div className="text-[10px] font-bold text-emerald-400 flex items-center justify-between">
+                        <span>LRCLIB Letras Sincronizadas:</span>
+                        <span className="text-slate-500 font-normal">Foco Total</span>
+                      </div>
+                      <p className="italic text-slate-400 text-[11px]">"Mantendo a cadência perfeita no silêncio do estudo profundo..."</p>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          /* RESPONSIVE LAYOUT (Telas baixas < 800px ou estreitas < 1100px):
+             Grid 2x2 com cards completos, altura auto, sem sticky, sem corte */
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            {/* Card 1: CorrigeBot Redação */}
+            <div className="p-6 sm:p-7 rounded-3xl bg-[#10141D] border border-[#1E2534] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-xs font-bold uppercase tracking-wider">
+                  <FileText size={13} className="text-blue-400" />
+                  <span>01 · Espelho Oficial Nota 1000</span>
+                </div>
+                <h4 className="text-xl sm:text-2xl font-black text-white">CorrigeBot Redação</h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Envie o texto digitado ou faça transcrição por voz. Avaliação nota a nota com sugestões práticas de repertório e coesão fundamentadas nas 5 competências oficiais do ENEM, FUVEST, UNICAMP e UNESP.
+                </p>
+                <div className="space-y-2 pt-2 text-xs text-slate-300 font-medium">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                    <span>Régua oficial ENEM, FUVEST, UNICAMP e UNESP</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                    <span>Apontamentos gramaticais linha a linha com nota estimada</span>
+                  </div>
+                </div>
+              </div>
+              <div className="pt-4 border-t border-[#1E2534] flex items-center justify-between">
+                <div className="px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-black text-xs">
+                  960 / 1000 pts
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCheckout('semestral')}
+                  className="editorial-pressable px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all cursor-pointer shadow-md"
+                >
+                  Experimentar
+                </button>
+              </div>
+            </div>
+
+            {/* Card 2: VestBot Especialista */}
+            <div className="p-6 sm:p-7 rounded-3xl bg-[#10141D] border border-[#1E2534] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/60 border border-indigo-500/30 text-indigo-300 text-xs font-bold uppercase tracking-wider">
+                  <BrainCircuit size={13} className="text-indigo-400" />
+                  <span>02 · Tutor IA Especialista 24h</span>
+                </div>
+                <h4 className="text-xl sm:text-2xl font-black text-white">VestBot Especialista</h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Tire dúvidas de exatas, biológicas e humanas 24h. Ele não entrega respostas prontas genéricas: ensina o passo a passo com raciocínio dedutivo no padrão da sua banca.
+                </p>
+                <div className="space-y-2 pt-2 text-xs text-slate-300 font-medium">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-indigo-400 shrink-0" />
+                    <span>Fórmulas e equações resolvidas passo a passo</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-indigo-400 shrink-0" />
+                    <span>Memória contextual contínua sem limite de perguntas</span>
+                  </div>
+                </div>
+              </div>
+              <div className="pt-4 border-t border-[#1E2534] flex items-center justify-between">
+                <span className="text-[11px] text-indigo-300 font-semibold">FUVEST · ENEM · UNICAMP</span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCheckout('semestral')}
+                  className="editorial-pressable px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all cursor-pointer shadow-md"
+                >
+                  Testar Tutor
+                </button>
+              </div>
+            </div>
+
+            {/* Card 3: Diagnóstico TRI Real */}
+            <div className="p-6 sm:p-7 rounded-3xl bg-[#10141D] border border-[#1E2534] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-950/60 border border-sky-500/30 text-sky-300 text-xs font-bold uppercase tracking-wider">
+                  <Target size={13} className="text-sky-400" />
+                  <span>03 · Régua Calibrada Inep</span>
+                </div>
+                <h4 className="text-xl sm:text-2xl font-black text-white">Diagnóstico TRI Real</h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Descubra sua nota real calculada pela Teoria de Resposta ao Item. Pare de perder pontos por inconsistência pedagógica e acertos aleatórios por chute.
+                </p>
+                <div className="space-y-2 pt-2 text-xs text-slate-300 font-medium">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-sky-400 shrink-0" />
+                    <span>Cálculo real de consistência pedagógica</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-sky-400 shrink-0" />
+                    <span>Mapeamento exato de lacunas de estudo</span>
+                  </div>
+                </div>
+              </div>
+              <div className="pt-4 border-t border-[#1E2534] flex items-center justify-between">
+                <div className="text-xs font-black text-emerald-400">842,5 TRI Calibrada</div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCheckout('semestral')}
+                  className="editorial-pressable px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition-all cursor-pointer shadow-md"
+                >
+                  Calcular TRI
+                </button>
+              </div>
+            </div>
+
+            {/* Card 4: Foco Musical & Letras */}
+            <div className="p-6 sm:p-7 rounded-3xl bg-[#10141D] border border-[#1E2534] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs font-bold uppercase tracking-wider">
+                  <Headphones size={13} className="text-emerald-400" />
+                  <span>04 · Spotify Connect & LRCLIB</span>
+                </div>
+                <h4 className="text-xl sm:text-2xl font-black text-white">Foco Musical & Letras</h4>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Integração nativa Spotify com playlists para concentração profunda, timer Pomodoro integrado e letras sincronizadas em tempo real via LRCLIB sem abrir abas extras.
+                </p>
+                <div className="space-y-2 pt-2 text-xs text-slate-300 font-medium">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                    <span>Playlists de Lo-Fi Beats e Ondas Alfa</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                    <span>Letras sincronizadas com timer Pomodoro</span>
+                  </div>
+                </div>
+              </div>
+              <div className="pt-4 border-t border-[#1E2534] flex items-center justify-between">
+                <span className="text-[11px] text-[#1DB954] font-bold">Spotify Connect Ativo</span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCheckout('semestral')}
+                  className="editorial-pressable px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all cursor-pointer shadow-md"
+                >
+                  Conectar Foco
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* =========================================================================
@@ -822,7 +1557,11 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
             <span>Investimento Sem Surpresas</span>
           </div>
           <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
-            Escolha o plano ideal para a sua jornada.
+            <span className="mask-line-container">
+              <span className="mask-line-reveal">
+                Escolha o plano ideal para a sua jornada.
+              </span>
+            </span>
           </h2>
           <p className="text-sm sm:text-base text-slate-400 mt-3">
             Acesso ilimitado a todas as ferramentas. Liberação instantânea no PIX ou parcelamento no Cartão via Mercado Pago.
@@ -875,7 +1614,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <button 
                 type="button"
                 onClick={() => handleOpenCheckout('mensal')}
-                className="w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="editorial-pressable w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Assinar Plano Mensal</span>
               </button>
@@ -925,7 +1664,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <button 
                 type="button"
                 onClick={() => handleOpenCheckout('trimestral')}
-                className="w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="editorial-pressable w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Assinar Trimestral</span>
               </button>
@@ -980,7 +1719,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <button 
                 type="button"
                 onClick={() => handleOpenCheckout('semestral')}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-500/30 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="editorial-pressable w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-500/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles size={14} />
                 <span>Garantir Plano Semestral</span>
@@ -1031,7 +1770,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <button 
                 type="button"
                 onClick={() => handleOpenCheckout('anual')}
-                className="w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="editorial-pressable w-full py-3 rounded-xl bg-[#1A2130] hover:bg-[#232B3C] text-white text-xs font-bold border border-[#2A3348] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Assinar Plano Anual</span>
               </button>
@@ -1118,6 +1857,17 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
         <p className="max-w-md mx-auto text-[11px] text-slate-400">
           Plataforma de alta precisão para vestibulares e redação oficial. Suporte ao estudante via WhatsApp e e-mail: <strong className="text-slate-200">suporte@gabarita.app</strong>
         </p>
+        <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400">
+          {onOpenPrivacy && (
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer"
+            >
+              Política de Privacidade e LGPD
+            </button>
+          )}
+        </div>
         <div className="text-[10px] text-slate-400 pt-2 border-t border-[#1E2534]/40">
           © 2026 gabarita. Todos os direitos reservados. Ambiente seguro e criptografado.
         </div>
@@ -1350,158 +2100,47 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                   </div>
                 )}
 
-                {/* CONTEÚDO CARTÃO */}
+                {/* CONTEÚDO CARTÃO (Processado exclusivamente via Checkout Oficial Mercado Pago) */}
                 {paymentMethod === 'cartao' && (
-                  <div className="p-4 sm:p-5 bg-[#151A24] rounded-xl border border-[#1E2534] space-y-3.5">
-                    {/* Toggle Crédito / Débito */}
-                    <div className="flex items-center gap-2 pb-1 border-b border-[#1E2534]">
+                  <div className="p-4 sm:p-5 bg-[#151A24] rounded-xl border border-[#1E2534] space-y-4 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-[#009EE3]/15 text-[#38bdf8] flex items-center justify-center mx-auto">
+                      <CreditCard size={24} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <h4 className="text-sm font-bold text-white">Pagamento com Cartão de Crédito ou Débito</h4>
+                      <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                        Por segurança PCI-DSS, os dados do seu cartão são inseridos diretamente no ambiente criptografado do <strong>Mercado Pago</strong> (crédito em até 12x ou débito imediato).
+                      </p>
+                    </div>
+                    {!isAuthenticated ? (
                       <button
                         type="button"
-                        onClick={() => setCardType('credito')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          cardType === 'credito'
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : 'bg-white/5 text-slate-400 hover:text-white'
-                        }`}
+                        onClick={() => {
+                          setSelectedCheckoutPlan(null);
+                          onGoToLogin(activePlanObj.id);
+                        }}
+                        className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-blue-500/20"
                       >
-                        Cartão de Crédito
+                        <Lock size={14} />
+                        <span>Entrar ou criar conta para assinar</span>
                       </button>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => setCardType('debito')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          cardType === 'debito'
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : 'bg-white/5 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        Cartão de Débito
-                      </button>
-                      <span className="ml-auto text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
-                        <ShieldCheck size={12} />
-                        <span>Aprovação Imediata</span>
-                      </span>
-                    </div>
-
-                    {/* Número do Cartão */}
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                        Número do Cartão ({cardType === 'credito' ? 'Crédito' : 'Débito'})
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          value={cardNumber}
-                          onChange={(e) => handleCardNumberChange(e.target.value)}
-                          placeholder="0000 0000 0000 0000"
-                          maxLength={19}
-                          className="w-full px-3.5 py-2.5 bg-[#090D15] border border-[#2A3348] rounded-xl text-xs font-mono text-white outline-none focus:border-blue-500 transition-all pr-10"
-                        />
-                        <CreditCard size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                      </div>
-                    </div>
-
-                    {/* Nome do Titular */}
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                        Nome impresso no Cartão
-                      </label>
-                      <input
-                        type="text"
-                        value={cardName}
-                        onChange={(e) => setCardName(e.target.value.toUpperCase())}
-                        placeholder="COMO APARECE NO CARTÃO"
-                        className="w-full px-3.5 py-2.5 bg-[#090D15] border border-[#2A3348] rounded-xl text-xs font-medium text-white outline-none focus:border-blue-500 transition-all"
-                      />
-                    </div>
-
-                    {/* Validade e CVV */}
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                          Validade
-                        </label>
-                        <input
-                          type="text"
-                          value={cardExpiry}
-                          onChange={(e) => handleExpiryChange(e.target.value)}
-                          placeholder="MM/AA"
-                          maxLength={5}
-                          className="w-full px-3.5 py-2.5 bg-[#090D15] border border-[#2A3348] rounded-xl text-xs font-mono text-white outline-none focus:border-blue-500 transition-all"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                          Código CVV
-                        </label>
-                        <input
-                          type="text"
-                          value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').substring(0, 4))}
-                          placeholder="123"
-                          maxLength={4}
-                          className="w-full px-3.5 py-2.5 bg-[#090D15] border border-[#2A3348] rounded-xl text-xs font-mono text-white outline-none focus:border-blue-500 transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Parcelas (se Crédito) */}
-                    {cardType === 'credito' && (
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                          Opções de Parcelamento
-                        </label>
-                        <select
-                          value={cardInstallments}
-                          onChange={(e) => setCardInstallments(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-[#090D15] border border-[#2A3348] rounded-xl text-xs text-slate-200 outline-none focus:border-blue-500 transition-all cursor-pointer"
-                        >
-                          <option value="1">1x de {activePlanObj.formattedPrice} à vista</option>
-                          <option value="2">2x de R$ {(activePlanObj.price / 2).toFixed(2).replace('.', ',')} sem juros</option>
-                          <option value="3">3x de R$ {(activePlanObj.price / 3).toFixed(2).replace('.', ',')} sem juros</option>
-                          <option value="6">6x de R$ {(activePlanObj.price / 6).toFixed(2).replace('.', ',')} sem juros</option>
-                          <option value="12">12x de R$ {(activePlanObj.price / 12).toFixed(2).replace('.', ',')} sem juros</option>
-                        </select>
-                      </div>
-                    )}
-
-                    {/* Botões de Confirmação */}
-                    <div className="space-y-2 pt-2">
-                      <button
-                        type="button"
-                        disabled={processingCard || loadingMpCheckout}
-                        onClick={handleProcessarCartaoDireto}
-                        className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20 active:scale-[0.99] cursor-pointer disabled:opacity-50"
-                      >
-                        {processingCard ? (
-                          <>
-                            <Loader2 size={15} className="animate-spin" />
-                            <span>Processando com Mercado Pago...</span>
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 size={15} className="text-emerald-400" />
-                            <span>Confirmar Pagamento de {activePlanObj.formattedPrice}</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={loadingMpCheckout || processingCard}
+                        disabled={loadingMpCheckout}
                         onClick={() => handleMercadoPagoCheckout(activePlanObj)}
-                        className="w-full py-2.5 bg-[#009EE3]/15 hover:bg-[#009EE3]/25 text-[#38bdf8] border border-[#009EE3]/30 font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="w-full py-3 bg-[#009EE3] hover:bg-[#0089c7] text-white font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#009EE3]/25 disabled:opacity-50"
                       >
                         {loadingMpCheckout ? (
-                          <Loader2 size={13} className="animate-spin" />
+                          <Loader2 size={14} className="animate-spin" />
                         ) : (
                           <>
-                            <ExternalLink size={13} />
-                            <span>Pagar no Checkout Oficial do Mercado Pago</span>
+                            <ExternalLink size={14} />
+                            <span>Pagar {activePlanObj.formattedPrice} no Checkout Oficial do Mercado Pago</span>
                           </>
                         )}
                       </button>
-                    </div>
+                    )}
                   </div>
                 )}
 
@@ -1595,10 +2234,11 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <div className="flex gap-2 pt-1">
                 <button 
                   type="button"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition-all shadow-md cursor-pointer active:scale-95" 
+                  disabled={redeemingVip}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition-all shadow-md cursor-pointer active:scale-95 disabled:opacity-50" 
                   onClick={usarVip}
                 >
-                  Validar Código VIP
+                  {redeemingVip ? 'Validando...' : 'Validar Código VIP'}
                 </button>
                 <button 
                   type="button"

@@ -120,62 +120,30 @@ export default function FuvestAcervoTable({ onSelectYear }: Props) {
 
                   {/* 1ª Fase Prova */}
                   <td className="py-3.5 px-4">
-                    <div className="flex flex-col gap-1.5">
-                      <a
-                        href={item.fase1.provaUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/25 transition-all w-fit"
-                      >
-                        <FileText size={12} className="shrink-0" />
-                        <span>{item.fase1.provaLabel}</span>
-                        <ExternalLink size={10} className="shrink-0" />
-                      </a>
-                      {item.fase1.cadernosAdicionais && item.fase1.cadernosAdicionais.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {item.fase1.cadernosAdicionais.map(cad => (
-                            <a
-                              key={cad.label}
-                              href={cad.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-indigo-400 border border-[var(--border-light)] transition-colors"
-                            >
-                              {cad.label}
-                            </a>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <a
+                      href={item.fase1.provaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/25 transition-all w-fit"
+                    >
+                      <FileText size={12} className="shrink-0" />
+                      <span>{item.fase1.provaLabel}</span>
+                      <ExternalLink size={10} className="shrink-0" />
+                    </a>
                   </td>
 
                   {/* 1ª Fase Gabarito */}
                   <td className="py-3.5 px-4">
-                    <div className="flex flex-col gap-1.5">
-                      <a
-                        href={item.fase1.gabaritoUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/25 transition-all w-fit"
-                      >
-                        <CheckCircle2 size={12} className="shrink-0" />
-                        <span>{item.fase1.gabaritoLabel}</span>
-                        <ExternalLink size={10} className="shrink-0" />
-                      </a>
-                      {item.fase1.gabaritosAdicionais?.map((gab) => (
-                        <a
-                          key={gab.url}
-                          href={gab.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-teal-500/10 text-teal-400 border border-teal-500/20 hover:bg-teal-500/25 transition-all w-fit"
-                        >
-                          <CheckCircle2 size={12} className="shrink-0" />
-                          <span>{gab.label}</span>
-                          <ExternalLink size={10} className="shrink-0" />
-                        </a>
-                      ))}
-                    </div>
+                    <a
+                      href={item.fase1.gabaritoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/25 transition-all w-fit"
+                    >
+                      <CheckCircle2 size={12} className="shrink-0" />
+                      <span>{item.fase1.gabaritoLabel}</span>
+                      <ExternalLink size={10} className="shrink-0" />
+                    </a>
                   </td>
 
                   {/* 2ª Fase Dias e Gabaritos */}

@@ -162,6 +162,20 @@ class ChatStore {
     this.saveToFile();
     return true;
   }
+
+  public exportarUsuario(usuarioId: string): ConversaData[] {
+    this.ensureInitialized();
+    return this.db.conversas.filter((c) => c.usuario_id === usuarioId);
+  }
+
+  public excluirUsuario(usuarioId: string): number {
+    this.ensureInitialized();
+    const before = this.db.conversas.length;
+    this.db.conversas = this.db.conversas.filter((c) => c.usuario_id !== usuarioId);
+    const removed = before - this.db.conversas.length;
+    if (removed > 0) this.saveToFile();
+    return removed;
+  }
 }
 
 export const chatStore = new ChatStore();

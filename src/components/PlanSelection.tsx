@@ -26,9 +26,10 @@ import {
   Layers
 } from 'lucide-react';
 import { auth, db } from '../firebase';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { MercadoPagoService, PixPaymentResponse } from '../services/mercadoPagoService';
 import { PLANOS_CONFIG, gerarPixEmvComValor } from '../../shared/planos';
+import { authFetch } from '../utils/authFetch';
 
 interface PlanSelectionProps {
   onComplete?: () => void;
@@ -184,12 +185,6 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
   
   const [paymentMethod, setPaymentMethod] = useState<'cartao' | 'pix' | 'boleto'>('cartao');
   
-  // Payment Form Fields
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [cardName, setCardName] = useState(userName || 'ESTUDANTE GABARITA');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvv, setCardCvv] = useState('123');
-
   // UI States
   const [loading, setLoading] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -204,30 +199,25 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelSuccess, setCancelSuccess] = useState(false);
 
-  // Check URL params for Mercado Pago return (approved, pending, etc.)
+  // Check URL params for Mercado Pago return: open payment verification screen (server verifies via MP API)
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const status = params.get('status') || params.get('mp_status');
       const plan = params.get('plan');
-      if (status === 'approved' && plan && ['mensal', 'trimestral', 'semestral', 'anual'].includes(plan)) {
+      const returnedPaymentId = params.get('payment_id') || params.get('collection_id');
+      if (status && plan && ['mensal', 'trimestral', 'semestral', 'anual'].includes(plan)) {
         const matchedPlan = PLANS.find(p => p.id === plan);
         if (matchedPlan) {
-          setActivePlanId(matchedPlan.id);
           setSelectedPlanForMigration(matchedPlan);
-          setScreen('success');
-          setMpSuccessMessage('Pagamento confirmado com sucesso pelo Mercado Pago! Seu plano foi ativado.');
-          if (auth.currentUser) {
-            updateDoc(doc(db, 'users', auth.currentUser.uid), {
-              activePlanId: matchedPlan.id,
-              planUpdatedAt: new Date().toISOString(),
-              paymentProvider: 'mercadopago',
-              paymentStatus: 'approved',
-            }).catch(console.error);
+          if (returnedPaymentId) {
+            setMpPaymentId(returnedPaymentId);
           }
-          try {
-            localStorage.setItem('vestibularpro_active_plan', matchedPlan.id);
-          } catch (_) {}
+          setScreen('payment');
+          setFeedback({
+            type: 'warning',
+            message: 'Validando a confirmação do seu pagamento junto ao Mercado Pago...'
+          });
         }
         window.history.replaceState({}, document.title, window.location.pathname);
       }
@@ -237,7 +227,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
   }, []);
 
   // Real-time automatic polling when on payment screen
-  // Automatically detects payment on Mercado Pago and activates plan without user button
+  // Automatically detects server-verified payment on Mercado Pago and activates plan
   useEffect(() => {
     if (screen !== 'payment' || !selectedPlanForMigration) return;
 
@@ -254,19 +244,6 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
 
         if (isSubscribed && res.approved && res.status === 'approved') {
           setActivePlanId(selectedPlanForMigration.id);
-          if (auth.currentUser) {
-            updateDoc(doc(db, 'users', auth.currentUser.uid), {
-              activePlanId: selectedPlanForMigration.id,
-              planUpdatedAt: new Date().toISOString(),
-              paymentProvider: 'mercadopago',
-              paymentStatus: 'approved',
-              paymentId: res.paymentId || 'mp_verified',
-            }).catch(console.error);
-          }
-          try {
-            localStorage.setItem('vestibularpro_active_plan', selectedPlanForMigration.id);
-          } catch (_) {}
-
           setMpSuccessMessage(
             `Pagamento de R$ ${selectedPlanForMigration.price.toFixed(2).replace('.', ',')} identificado e aprovado! Seu Plano ${selectedPlanForMigration.name} foi liberado com sucesso.`
           );
@@ -277,10 +254,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
       }
     };
 
-    // Immediate check
     checkApproval();
-
-    // Poll every 3.5 seconds
     const interval = setInterval(checkApproval, 3500);
 
     return () => {
@@ -289,9 +263,21 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
     };
   }, [screen, selectedPlanForMigration, mpPaymentId, userEmail]);
 
-  // Sync plan from Firestore if available
+  // Sync authoritative plan from server API first, then Firestore
   useEffect(() => {
     const fetchUserPlan = async () => {
+      try {
+        const res = await authFetch('/api/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          const serverPlan = data?.subscription?.planId;
+          if (serverPlan && ['mensal', 'trimestral', 'semestral', 'anual'].includes(serverPlan)) {
+            setActivePlanId(serverPlan);
+            return;
+          }
+        }
+      } catch {}
+
       if (auth.currentUser) {
         try {
           const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
@@ -372,20 +358,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
     }
   };
 
-  // Card Formatters
-  const handleCardNumberChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    clean = clean.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setCardNumber(clean.substring(0, 19));
-  };
 
-  const handleExpiryChange = (val: string) => {
-    let clean = val.replace(/\D/g, '');
-    if (clean.length >= 3) {
-      clean = clean.substring(0, 2) + '/' + clean.substring(2, 4);
-    }
-    setCardExpiry(clean.substring(0, 5));
-  };
 
   const handleCopyPix = (customCode?: string) => {
     const planKey = (selectedPlanForMigration?.id || activePlanId) as 'mensal' | 'trimestral' | 'semestral' | 'anual';
@@ -431,23 +404,6 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
 
       if (res.approved && res.status === 'approved') {
         setActivePlanId(selectedPlanForMigration.id);
-        if (auth.currentUser) {
-          try {
-            await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-              activePlanId: selectedPlanForMigration.id,
-              planUpdatedAt: new Date().toISOString(),
-              paymentProvider: 'mercadopago',
-              paymentStatus: 'approved',
-              paymentId: res.paymentId || 'mp_verified',
-            });
-          } catch (e) {
-            console.error('Error saving active plan to user:', e);
-          }
-        }
-        try {
-          localStorage.setItem('vestibularpro_active_plan', selectedPlanForMigration.id);
-        } catch (_) {}
-
         setMpSuccessMessage(
           `Pagamento de R$ ${selectedPlanForMigration.price.toFixed(2).replace('.', ',')} identificado e aprovado! Seu Plano ${selectedPlanForMigration.name} foi liberado com sucesso.`
         );
@@ -616,7 +572,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
                       <span>Forma de pagamento</span>
                     </div>
                     <div className="text-sm font-bold text-white flex items-center gap-2">
-                      <span>Cartão •••• 4242</span>
+                      <span>Mercado Pago / VIP</span>
                       <span className="text-[10px] bg-blue-500/15 border border-blue-500/30 text-blue-400 font-bold px-2 py-0.5 rounded-md">
                         Principal
                       </span>
@@ -962,60 +918,12 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
               </button>
             </div>
 
-            {/* FORM CARTAO */}
+            {/* FORM CARTAO (Processado no Checkout Oficial Mercado Pago) */}
             {paymentMethod === 'cartao' && (
               <div className="space-y-3.5 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-main)] mb-1">Número do cartão</label>
-                  <input
-                    type="text"
-                    value={cardNumber}
-                    onChange={(e) => handleCardNumberChange(e.target.value)}
-                    placeholder="0000 0000 0000 0000"
-                    maxLength={19}
-                    className="w-full px-4 py-3 bg-[var(--bg-main)] border border-[var(--border-light)] rounded-xl text-sm text-[var(--text-main)] outline-none focus:border-blue-500 transition-all font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-main)] mb-1">Nome impresso no cartão</label>
-                  <input
-                    type="text"
-                    value={cardName}
-                    onChange={(e) => setCardName(e.target.value)}
-                    placeholder="Como aparece no cartão"
-                    className="w-full px-4 py-3 bg-[var(--bg-main)] border border-[var(--border-light)] rounded-xl text-sm text-[var(--text-main)] outline-none focus:border-blue-500 transition-all"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text-main)] mb-1">Validade</label>
-                    <input
-                      type="text"
-                      value={cardExpiry}
-                      onChange={(e) => handleExpiryChange(e.target.value)}
-                      placeholder="MM/AA"
-                      maxLength={5}
-                      className="w-full px-4 py-3 bg-[var(--bg-main)] border border-[var(--border-light)] rounded-xl text-sm text-[var(--text-main)] outline-none focus:border-blue-500 transition-all font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text-main)] mb-1">CVV</label>
-                    <input
-                      type="text"
-                      value={cardCvv}
-                      onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
-                      placeholder="123"
-                      maxLength={4}
-                      className="w-full px-4 py-3 bg-[var(--bg-main)] border border-[var(--border-light)] rounded-xl text-sm text-[var(--text-main)] outline-none focus:border-blue-500 transition-all font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 p-2.5 rounded-xl bg-blue-950/20 border border-blue-500/25 text-[11px] text-blue-300">
-                  <CreditCard size={15} className="shrink-0 text-blue-400" />
-                  <span>Aceita <strong>Cartão de Crédito</strong> (em até 12x) e <strong>Cartão de Débito</strong> (Visa, Mastercard, Elo) com ativação imediata.</span>
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-blue-950/20 border border-blue-500/25 text-xs text-blue-200 leading-relaxed">
+                  <CreditCard size={16} className="shrink-0 text-blue-400" />
+                  <span>Por segurança PCI-DSS, o pagamento em <strong>Cartão de Crédito</strong> (até 12x) ou <strong>Débito</strong> (Visa, Mastercard, Elo) é processado diretamente no Checkout Oficial do Mercado Pago.</span>
                 </div>
 
                 <div className="pt-2">

@@ -1,38 +1,43 @@
 {
   "entities": {
-    "User": {
-      "title": "User",
-      "description": "User profile information",
+    "HealthConnection": {
+      "title": "HealthConnection",
+      "description": "Read-only connection health sentinel document",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
-        "email": { "type": "string" },
-        "displayName": { "type": "string" },
-        "bio": { "type": "string" },
+        "ok": { "type": "boolean" }
+      }
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile information with PII isolated to owner and verified admins",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "displayName": { "type": "string", "maxLength": 128 },
+        "bio": { "type": "string", "maxLength": 2000 },
         "dailyGoalMinutes": { "type": "number" },
-        "photoUrl": { "type": "string" },
-        "avatarColor": { "type": "string" },
-        "vestibulares": { "type": "array", "items": { "type": "string" } },
-        "focusAreas": { "type": "array", "items": { "type": "string" } },
-        "notifications": {
-          "type": "object",
-          "properties": {
-            "lembretes": { "type": "boolean" },
-            "novosGabaritos": { "type": "boolean" },
-            "resumoSemanal": { "type": "boolean" }
-          }
-        },
-        "frame": { "type": "string" },
-        "badge": { "type": "string" },
-        "themeColor": { "type": "string" },
+        "photoUrl": { "type": "string", "maxLength": 2000000 },
+        "avatarColor": { "type": "string", "maxLength": 64 },
+        "vestibulares": { "type": "array" },
+        "focusAreas": { "type": "array" },
+        "notifications": { "type": "object" },
+        "frame": { "type": "string", "maxLength": 64 },
+        "badge": { "type": "string", "maxLength": 64 },
+        "themeColor": { "type": "string", "maxLength": 64 },
+        "performance": { "type": "object" },
+        "totalResolvedQuestions": { "type": "number" },
+        "totalCorrectQuestions": { "type": "number" },
+        "simulatedCount": { "type": "number" },
         "role": { "type": "string", "enum": ["admin", "user"] },
-        "activePlanId": { "type": "string" },
-        "planUpdatedAt": { "type": "string", "format": "date-time" },
-        "paymentStatus": { "type": "string" },
-        "paymentProvider": { "type": "string" },
-        "paymentId": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "activePlanId": { "type": "string", "maxLength": 64 },
+        "planUpdatedAt": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "paymentStatus": { "type": "string", "maxLength": 64 },
+        "paymentProvider": { "type": "string", "maxLength": 64 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 128 }
       },
       "required": ["uid", "email"]
     },
@@ -41,26 +46,26 @@
       "description": "Information about a specific vestibular exam",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string", "enum": ["ENEM", "Fuvest", "Unicamp", "Unesp", "UERJ", "ITA"] },
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 128 },
         "year": { "type": "integer" },
-        "description": { "type": "string" }
+        "description": { "type": "string", "maxLength": 1000 }
       },
       "required": ["id", "name", "year"]
     },
     "Question": {
       "title": "Question",
-      "description": "A single question from an exam or generated",
+      "description": "A single question from an exam",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "examId": { "type": "string" },
-        "subject": { "type": "string" },
-        "topic": { "type": "string" },
-        "text": { "type": "string" },
-        "options": { "type": "array", "items": { "type": "string" } },
+        "id": { "type": "string", "maxLength": 64 },
+        "examId": { "type": "string", "maxLength": 64 },
+        "subject": { "type": "string", "maxLength": 128 },
+        "topic": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 5000 },
+        "options": { "type": "array" },
         "correctOption": { "type": "integer" },
-        "explanation": { "type": "string" },
+        "explanation": { "type": "string", "maxLength": 2000 },
         "isOriginal": { "type": "boolean" }
       },
       "required": ["id", "text", "options", "correctOption"]
@@ -70,21 +75,82 @@
       "description": "A theme for the essay part of the exam",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "examId": { "type": "string" },
+        "id": { "type": "string", "maxLength": 64 },
+        "examId": { "type": "string", "maxLength": 64 },
         "year": { "type": "integer" },
-        "theme": { "type": "string" },
-        "description": { "type": "string" }
+        "theme": { "type": "string", "maxLength": 512 },
+        "description": { "type": "string", "maxLength": 2000 }
       },
       "required": ["id", "theme"]
+    },
+    "VestibularEvent": {
+      "title": "VestibularEvent",
+      "description": "Official vestibular calendar milestone (admin writable)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "institution": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "alertDaysBefore": { "type": "integer" },
+        "localDeProva": { "type": "string", "maxLength": 256 },
+        "enderecoDeProva": { "type": "string", "maxLength": 512 },
+        "dicasTransporte": { "type": "string", "maxLength": 1000 },
+        "oficial": { "type": "boolean" }
+      },
+      "required": ["id", "name", "institution", "date"]
+    },
+    "WeeklyChallenge": {
+      "title": "WeeklyChallenge",
+      "description": "Weekly vestibular challenge (admin writable)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "semana": { "type": "integer" },
+        "dataInicio": { "type": "string", "maxLength": 64 },
+        "dataFim": { "type": "string", "maxLength": 64 },
+        "questoes": { "type": "array" },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "semana", "dataInicio", "dataFim", "questoes", "ativo"]
+    },
+    "WeeklyParticipation": {
+      "title": "WeeklyParticipation",
+      "description": "User participation in a weekly challenge",
+      "type": "object",
+      "properties": {
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "usuarioNome": { "type": "string", "maxLength": 128 },
+        "desafioId": { "type": "string", "maxLength": 128 },
+        "pontos": { "type": "number" },
+        "respostas": { "type": "array" },
+        "dataParticipacao": { "type": "string", "maxLength": 64 },
+        "nivel": { "type": "string", "enum": ["facil", "medio", "dificil"] }
+      },
+      "required": ["usuarioId", "usuarioNome", "desafioId", "pontos", "respostas", "dataParticipacao"]
+    },
+    "UserAchievement": {
+      "title": "UserAchievement",
+      "description": "User unlocked achievements and study stats",
+      "type": "object",
+      "properties": {
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "conquistasLiberadas": { "type": "array" },
+        "metasCompletas": { "type": "number" },
+        "totalHorasEstudo": { "type": "number" },
+        "diasConsecutivos": { "type": "number" },
+        "tarefasConcluidas": { "type": "number" }
+      },
+      "required": ["usuarioId", "conquistasLiberadas"]
     },
     "SubjectPerformance": {
       "title": "SubjectPerformance",
       "description": "User performance in a specific subject",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "subject": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 128 },
         "totalQuestions": { "type": "number" },
         "correctQuestions": { "type": "number" },
         "percentage": { "type": "number" }
@@ -96,10 +162,10 @@
       "description": "User progress in a specific exam or subject",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "examId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 64 },
         "score": { "type": "number" },
-        "completedAt": { "type": "string", "format": "date-time" }
+        "completedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["userId", "examId", "score"]
     },
@@ -108,74 +174,75 @@
       "description": "Result of a quiz attempt",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "vestibular": { "type": "string", "maxLength": 64 },
         "score": { "type": "number" },
         "totalQuestions": { "type": "number" },
         "percentage": { "type": "number" },
-        "questions": { 
-          "type": "array", 
-          "items": { 
-            "type": "object",
-            "properties": {
-              "questionId": { "type": "string" },
-              "selectedAnswer": { "type": "number" },
-              "isCorrect": { "type": "boolean" }
-            }
-          }
-        },
+        "isFullExam": { "type": "boolean" },
+        "subjectStats": { "type": "object" },
+        "questions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
         "timestamp": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "score", "totalQuestions", "percentage", "questions", "timestamp"]
+      "required": ["userId", "score", "totalQuestions"]
     },
     "Essay": {
       "title": "Essay",
       "description": "User essay submissions and corrections",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "theme": { "type": "string" },
-        "essayText": { "type": "string" },
-        "generalCorrection": { "type": "string" },
-        "competencies": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": { "type": "string" },
-              "score": { "type": "number" },
-              "feedback": { "type": "string" },
-              "improvementExample": { "type": "string" }
-            }
-          }
-        },
+        "userId": { "type": "string", "maxLength": 128 },
+        "banca": { "type": "string", "maxLength": 64 },
+        "banca_nome": { "type": "string", "maxLength": 128 },
+        "theme": { "type": "string", "maxLength": 512 },
+        "essayText": { "type": "string", "maxLength": 15000 },
+        "generalCorrection": { "type": "string", "maxLength": 8000 },
+        "parecer_geral": { "type": "string", "maxLength": 8000 },
+        "competencies": { "type": "array" },
         "grade": { "type": "number" },
-        "status": { "type": "string" },
+        "nota_final": { "type": "number" },
+        "conceito_geral": { "type": "string", "maxLength": 128 },
+        "zerada": { "type": "boolean" },
+        "motivo_zeramento": { "type": "string", "maxLength": 1000 },
+        "pontos_fortes": { "type": "array" },
+        "pontos_melhoria": { "type": "array" },
+        "sugestao_proposta_intervencao": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["draft", "corrected"] },
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "theme", "essayText", "status", "timestamp"]
     },
     "Goal": {
       "title": "Goal",
-      "description": "User study goals for a subject",
+      "description": "User study goals (supports dashboard subject goals and achievement metas)",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "subject": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "usuarioId": { "type": "string", "maxLength": 128 },
+        "id": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 128 },
         "targetAccuracy": { "type": "number" },
-        "targetHours": { "type": "number" }
-      },
-      "required": ["userId", "subject", "targetAccuracy", "targetHours"]
+        "targetHours": { "type": "number" },
+        "descricao": { "type": "string", "maxLength": 500 },
+        "objetivo": { "type": "number" },
+        "progresso": { "type": "number" },
+        "tipo": { "type": "string", "maxLength": 64 },
+        "dataCriacao": { "type": "string", "maxLength": 64 },
+        "dataConclusao": { "type": "string", "maxLength": 64 },
+        "concluida": { "type": "boolean" }
+      }
     },
     "CardInteraction": {
       "title": "CardInteraction",
       "description": "User interaction with a single flashcard",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "cardId": { "type": "string" },
-        "trailId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "cardId": { "type": "string", "maxLength": 128 },
+        "trailId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["seen", "review"] },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["userId", "cardId", "trailId", "status", "updatedAt"]
     },
@@ -184,25 +251,15 @@
       "description": "User onboarding questionnaire data",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "vestibulares": { "type": "array", "items": { "type": "string" } },
-        "previousExams": { 
-          "type": "array", 
-          "items": { 
-            "type": "object", 
-            "properties": {
-              "exam": { "type": "string" },
-              "grade": { "type": "number" }
-            }
-          }
-        },
-        "studyMethod": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "vestibulares": { "type": "array" },
+        "previousExams": { "type": "array" },
+        "studyMethod": { "type": "string", "maxLength": 256 },
         "dailyHours": { "type": "number" },
-        "easySubjects": { "type": "array", "items": { "type": "string" } },
-        "hardSubjects": { "type": "array", "items": { "type": "string" } },
-        "source": { "type": "string" }
-      },
-      "required": ["userId", "vestibulares", "studyMethod", "dailyHours", "source"]
+        "easySubjects": { "type": "array" },
+        "hardSubjects": { "type": "array" },
+        "source": { "type": "string", "maxLength": 256 }
+      }
     },
     "CustomTrail": {
       "title": "CustomTrail",
@@ -215,21 +272,85 @@
         "description": { "type": "string", "maxLength": 500 },
         "category": { "type": "string", "maxLength": 64 },
         "color_theme": { "type": "string", "maxLength": 32 },
-        "cards": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": { "type": "string" },
-              "front_content": { "type": "string" },
-              "back_content": { "type": "string" },
-              "topic": { "type": "string" }
-            }
-          }
-        },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "cards": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["id", "userId", "title", "category", "color_theme", "cards", "createdAt"]
+    },
+    "SisuNotas": {
+      "title": "SisuNotas",
+      "description": "User ENEM scores per edition",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "edicao": { "type": "integer" },
+        "notas": { "type": "object" },
+        "treineiro": { "type": "boolean" },
+        "origem": { "type": "string", "maxLength": 64 },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "edicao", "notas"]
+    },
+    "SisuPerfil": {
+      "title": "SisuPerfil",
+      "description": "User Sisu quota profile",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "modalidade": { "type": "string", "maxLength": 64 },
+        "questionario": { "type": "object" },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId"]
+    },
+    "SisuSimulacao": {
+      "title": "SisuSimulacao",
+      "description": "Saved Sisu simulation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "criadoEm": { "type": "string", "maxLength": 64 },
+        "curso1Id": { "type": "string", "maxLength": 128 },
+        "curso1Nome": { "type": "string", "maxLength": 256 },
+        "curso1Ies": { "type": "string", "maxLength": 64 },
+        "curso2Id": { "type": "string", "maxLength": 128 },
+        "curso2Nome": { "type": "string", "maxLength": 256 },
+        "curso2Ies": { "type": "string", "maxLength": 64 },
+        "modalidade": { "type": "string", "maxLength": 64 },
+        "edicaoUsada": { "type": "integer" },
+        "notaFinalOpcao1": { "type": "number" },
+        "notaFinalOpcao2": { "type": "number" },
+        "chanceOpcao1": { "type": "string", "maxLength": 64 },
+        "chanceOpcao2": { "type": "string", "maxLength": 64 },
+        "cumpreBonus": { "type": "boolean" }
+      },
+      "required": ["id", "userId", "criadoEm", "curso1Id"]
+    },
+    "SisuFavorito": {
+      "title": "SisuFavorito",
+      "description": "User favorite Sisu course",
+      "type": "object",
+      "properties": {
+        "cursoId": { "type": "string", "maxLength": 128 },
+        "cursoNome": { "type": "string", "maxLength": 256 },
+        "iesSigla": { "type": "string", "maxLength": 64 },
+        "uf": { "type": "string", "maxLength": 16 },
+        "adicionadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["cursoId", "cursoNome"]
+    },
+    "CursoSisu": {
+      "title": "CursoSisu",
+      "description": "Public Sisu courses catalog (admin writable)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "curso": { "type": "string", "maxLength": 256 },
+        "iesSigla": { "type": "string", "maxLength": 64 },
+        "uf": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["id", "curso"]
     },
     "TreinoQuestao": {
       "title": "TreinoQuestao",
@@ -237,12 +358,12 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
-        "banca": { "type": "string" },
+        "banca": { "type": "string", "maxLength": 64 },
         "ano": { "type": "integer" },
-        "materia": { "type": "string" },
-        "topico": { "type": "string" },
+        "materia": { "type": "string", "maxLength": 128 },
+        "topico": { "type": "string", "maxLength": 128 },
         "dificuldade": { "type": "string", "enum": ["facil", "media", "dificil"] },
-        "correta": { "type": "string" }
+        "correta": { "type": "string", "maxLength": 8 }
       },
       "required": ["id", "banca", "ano", "materia", "correta"]
     },
@@ -253,11 +374,15 @@
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
         "questaoId": { "type": "string", "maxLength": 128 },
-        "alternativaEscolhida": { "type": "string" },
+        "banca": { "type": "string", "maxLength": 64 },
+        "materia": { "type": "string", "maxLength": 128 },
+        "topico": { "type": "string", "maxLength": 128 },
+        "alternativaEscolhida": { "type": "string", "maxLength": 8 },
+        "correta": { "type": "string", "maxLength": 8 },
         "acertou": { "type": "boolean" },
         "tempoSeg": { "type": "number" },
         "xpGanho": { "type": "number" },
-        "respondidaEm": { "type": "string", "format": "date-time" }
+        "respondidaEm": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["userId", "questaoId", "alternativaEscolhida", "acertou"]
     },
@@ -270,9 +395,23 @@
         "questaoId": { "type": "string", "maxLength": 128 },
         "passo": { "type": "integer" },
         "intervaloDias": { "type": "integer" },
-        "proximaRevisaoEm": { "type": "string", "format": "date-time" }
+        "acertosSeguidos": { "type": "integer" },
+        "totalTentativas": { "type": "integer" },
+        "totalAcertos": { "type": "integer" },
+        "ultimaRespostaEm": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "proximaRevisaoEm": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["userId", "questaoId", "passo", "intervaloDias", "proximaRevisaoEm"]
+    },
+    "TreinoSessao": {
+      "title": "TreinoSessao",
+      "description": "In-progress or finished Treino Rápido session",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 32 },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      }
     },
     "ReporteQuestao": {
       "title": "ReporteQuestao",
@@ -282,16 +421,22 @@
         "id": { "type": "string", "maxLength": 128 },
         "userId": { "type": "string", "maxLength": 128 },
         "questaoId": { "type": "string", "maxLength": 128 },
-        "motivo": { "type": "string" },
-        "detalhe": { "type": "string" }
+        "motivo": { "type": "string", "maxLength": 64 },
+        "detalhe": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "maxLength": 32 },
+        "criadoEm": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "userId", "questaoId", "motivo"]
+      "required": ["userId", "questaoId", "motivo"]
     }
   },
   "firestore": {
+    "/test/{testId}": {
+      "schema": "HealthConnection",
+      "description": "Read-only connection check sentinel"
+    },
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profiles"
+      "description": "User profiles (owner or verified admin read only)"
     },
     "/exams/{examId}": {
       "schema": "Exam",
@@ -304,6 +449,22 @@
     "/essayThemes/{themeId}": {
       "schema": "EssayTheme",
       "description": "Essay themes"
+    },
+    "/vestibular_events/{eventId}": {
+      "schema": "VestibularEvent",
+      "description": "Official vestibular events calendar"
+    },
+    "/weekly_challenges/{challengeId}": {
+      "schema": "WeeklyChallenge",
+      "description": "Weekly challenges catalog"
+    },
+    "/weekly_participations/{participationId}": {
+      "schema": "WeeklyParticipation",
+      "description": "Weekly challenge user participations"
+    },
+    "/user_achievements/{userId}": {
+      "schema": "UserAchievement",
+      "description": "User unlocked achievements and stats"
     },
     "/users/{userId}/progress/{progressId}": {
       "schema": "Progress",
@@ -321,15 +482,15 @@
       "schema": "Essay",
       "description": "User essay submissions"
     },
-    "/users/{userId}/goals/{subject}": {
+    "/users/{userId}/goals/{goalId}": {
       "schema": "Goal",
-      "description": "User goals per subject"
+      "description": "User study goals and metas"
     },
     "/users/{userId}/card_interactions/{cardId}": {
       "schema": "CardInteraction",
       "description": "User card interactions tracking seen/unseen cards"
     },
-    "/users/{userId}/questionnaire": {
+    "/users/{userId}/questionnaire/{docId}": {
       "schema": "Questionnaire",
       "description": "User onboarding questionnaire data"
     },
@@ -345,7 +506,7 @@
       "schema": "SisuPerfil",
       "description": "User Sisu quota profile and selected options"
     },
-    "/users/{userId}/sisu_simulacoes/{simulacaoId}": {
+    "/users/{userId}/sisu_simulacoes/{simId}": {
       "schema": "SisuSimulacao",
       "description": "Saved Sisu simulations history"
     },
@@ -374,7 +535,7 @@
       "description": "User spaced repetition schedule per question"
     },
     "/users/{userId}/treino_sessoes/{sessaoId}": {
-      "schema": "TreinoTentativa",
+      "schema": "TreinoSessao",
       "description": "In-progress and finished Treino Rápido sessions"
     }
   }

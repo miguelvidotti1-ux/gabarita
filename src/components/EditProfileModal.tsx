@@ -49,9 +49,9 @@ export interface UserProfileData {
 }
 
 const DEFAULT_PROFILE: UserProfileData = {
-  displayName: 'Miguel Vidotti',
-  email: 'miguel@email.com',
-  bio: 'Estudante focado em Medicina. Preparando para ENEM, FUVEST e UNICAMP.',
+  displayName: 'Estudante',
+  email: '',
+  bio: 'Preparação focada para ENEM e vestibulares.',
   dailyGoalMinutes: 40,
   photoUrl: null,
   avatarColor: '#2563EB',
@@ -214,7 +214,7 @@ export default function EditProfileModal({
   };
 
   const getInitials = (name: string) => {
-    if (!name) return 'MV';
+    if (!name) return 'EG';
     const parts = name.trim().split(' ').filter(Boolean);
     if (parts.length >= 2) {
       return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -312,7 +312,7 @@ export default function EditProfileModal({
             {
               uid: effectiveUid,
               displayName: profile.displayName,
-              email: profile.email || auth.currentUser?.email || user?.email || 'user@vesthub.com',
+              email: profile.email || auth.currentUser?.email || user?.email || '',
               bio: profile.bio || '',
               dailyGoalMinutes: Number(profile.dailyGoalMinutes) || 40,
               photoUrl: profile.photoUrl || null,

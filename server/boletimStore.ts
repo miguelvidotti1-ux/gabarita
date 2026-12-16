@@ -349,6 +349,20 @@ class BoletimStore {
       .sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
     return filtrados[0] || null;
   }
+
+  public listarBoletinsUsuario(usuarioId: string): BoletimData[] {
+    this.ensureInitialized();
+    return this.db.boletins.filter((b) => b.usuario_id === usuarioId);
+  }
+
+  public removerUsuario(usuarioId: string): number {
+    this.ensureInitialized();
+    const before = this.db.boletins.length;
+    this.db.boletins = this.db.boletins.filter((b) => b.usuario_id !== usuarioId);
+    const removed = before - this.db.boletins.length;
+    if (removed > 0) this.saveToFile();
+    return removed;
+  }
 }
 
 export const boletimStore = new BoletimStore();

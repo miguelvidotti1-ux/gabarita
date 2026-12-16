@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
+import { authFetch, getAuthHeaders as getSessionAuthHeaders } from '../../utils/authFetch';
 import sampleCoursesRaw from '../../data/sisu/cursos.sample.json';
 import {
   CursoSisu,
@@ -64,14 +65,12 @@ export function evaluatePremiumFromDoc(
   data: Record<string, unknown> | null | undefined,
   fallbackUser?: UserLike | null
 ): { isPremium: boolean; isAdmin: boolean; planLabel: string } {
-  const email = String(data?.email || fallbackUser?.email || '').toLowerCase();
   const role = String(data?.role || fallbackUser?.role || 'user').toLowerCase();
-  const isAdmin = role === 'admin' || email === 'miguelvidotti1@gmail.com';
+  const isAdmin = role === 'admin';
 
   const activePlanRaw = String(
     data?.activePlanId ||
       fallbackUser?.activePlanId ||
-      localStorage.getItem('vestibularpro_active_plan') ||
       ''
   ).toLowerCase();
 
@@ -108,42 +107,73 @@ export function subscribePremiumStatus(
     return () => {};
   }
 
-  const initial = evaluatePremiumFromDoc(undefined, user);
-  callback({ ...initial, loading: Boolean(auth.currentUser) });
+  let cancelled = false;
+  let firestoreData: Record<string, unknown> | undefined;
+  let serverSubState: { hasActive?: boolean; planId?: string; role?: string } | null = null;
+
+  const emit = (loading: boolean) => {
+    if (cancelled) return;
+    const base = evaluatePremiumFromDoc(firestoreData, user);
+    const serverPlan = String(serverSubState?.planId || '').toLowerCase();
+    const isAdmin = base.isAdmin || serverSubState?.role === 'admin';
+    const isPremium = isAdmin || base.isPremium || Boolean(serverSubState?.hasActive);
+    let planLabel = base.planLabel;
+    if (isAdmin) {
+      planLabel = 'Administrador';
+    } else if (serverPlan in PLANOS_CONFIG) {
+      planLabel = `Plano ${PLANOS_CONFIG[serverPlan as keyof typeof PLANOS_CONFIG].nome}`;
+    } else if (isPremium && planLabel === 'Assinatura Inativa') {
+      planLabel = 'Assinatura Ativa';
+    }
+    callback({ isPremium, isAdmin, loading, planLabel });
+  };
+
+  emit(true);
+
+  authFetch('/api/auth/me')
+    .then(async (res) => {
+      if (!res.ok) return null;
+      return res.json();
+    })
+    .then((me) => {
+      if (cancelled || !me) return;
+      serverSubState = {
+        hasActive: Boolean(me.hasActiveSubscription),
+        planId: me.subscription?.planId,
+        role: me.role,
+      };
+      emit(false);
+    })
+    .catch(() => {
+      if (!auth.currentUser) emit(false);
+    });
 
   if (!auth.currentUser) {
-    callback({ ...initial, loading: false });
-    return () => {};
+    return () => {
+      cancelled = true;
+    };
   }
 
   const userRef = doc(db, 'users', user.uid);
   const unsub = onSnapshot(
     userRef,
     (snap) => {
-      const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
-      const evaluated = evaluatePremiumFromDoc(data, user);
-      callback({ ...evaluated, loading: false });
+      firestoreData = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
+      emit(false);
     },
     () => {
-      callback({ ...initial, loading: false });
+      emit(false);
     }
   );
 
-  return unsub;
+  return () => {
+    cancelled = true;
+    unsub();
+  };
 }
 
 async function getBearerHeaders(): Promise<Record<string, string>> {
-  try {
-    if (auth.currentUser) {
-      const token = await auth.currentUser.getIdToken();
-      if (token) {
-        return { Authorization: `Bearer ${token}` };
-      }
-    }
-  } catch {
-    // Fallback offline or local session
-  }
-  return {};
+  return getSessionAuthHeaders();
 }
 
 function normalizeStr(s: string): string {
@@ -251,8 +281,8 @@ export async function fetchCursosSisu(filtros: FiltrosCursosSisu = {}): Promise<
 
   try {
     const headers = await getBearerHeaders();
-    if (headers.Authorization && navigator.onLine) {
-      const resp = await fetch(`/api/sisu/cursos?${params.toString()}`, { headers });
+    if (navigator.onLine) {
+      const resp = await authFetch(`/api/sisu/cursos?${params.toString()}`, { headers });
       if (resp.ok) {
         const data = (await resp.json()) as {
           cursos: CursoSisu[];
@@ -736,8 +766,8 @@ export async function solicitarAnaliseIA(params: {
 
   try {
     const headers = await getBearerHeaders();
-    if (headers.Authorization && navigator.onLine) {
-      const resp = await fetch('/api/sisu/analise', {
+    if (navigator.onLine) {
+      const resp = await authFetch('/api/sisu/analise', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -773,14 +803,10 @@ export async function importarCursosAdmin(
   file: File
 ): Promise<{ sucesso: boolean; mensagem: string; importados?: number }> {
   const headers = await getBearerHeaders();
-  if (!headers.Authorization) {
-    throw new Error('Autenticação Firebase necessária para importar planilhas.');
-  }
-
   const formData = new FormData();
   formData.append('arquivo', file);
 
-  const resp = await fetch('/api/sisu/importar', {
+  const resp = await authFetch('/api/sisu/importar', {
     method: 'POST',
     headers,
     body: formData,

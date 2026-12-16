@@ -11,6 +11,8 @@ import {
   LogIn,
   GraduationCap
 } from 'lucide-react';
+import TurnstileWidget from './TurnstileWidget';
+import { authFetch } from '../utils/authFetch';
 
 export interface PesquisaPergunta {
   id: string;
@@ -88,6 +90,7 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState<boolean>(false);
   const [sucesso, setSucesso] = useState<boolean>(false);
+  const [turnstileToken, setTurnstileToken] = useState<string>('');
 
   // Carregar e-mail salvo no localStorage ao abrir
   useEffect(() => {
@@ -167,11 +170,17 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
 
     setEnviando(true);
     try {
-      await fetch('/api/pesquisa', {
+      const resp = await authFetch('/api/pesquisa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(respostas)
+        body: JSON.stringify({ ...respostas, turnstileToken: turnstileToken || undefined })
       });
+
+      if (!resp.ok && (resp.status === 400 || resp.status === 403)) {
+        const errData = await resp.json().catch(() => ({}));
+        setErro(errData.erro || 'Não foi possível validar o envio. Tente novamente.');
+        return;
+      }
 
       setSucesso(true);
       if (onSuccess) onSuccess();
@@ -375,6 +384,9 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
                 </div>
               );
             })}
+
+            {/* Verificação anti-bot opcional (quando habilitada no servidor) */}
+            <TurnstileWidget onToken={setTurnstileToken} className="pt-1" />
 
             {/* Rodapé com botão 'Concluir Diagnóstico' */}
             <div className="pt-3 sticky bottom-0 bg-[#10141D] py-3 border-t border-[#1E2534] flex flex-col sm:flex-row items-center justify-between gap-3">

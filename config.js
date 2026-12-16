@@ -1,7 +1,7 @@
 const SPOTIFY_CONFIG = {
-    CLIENT_ID: 'ccd0f1920d0f46208e4248933143d3fe',
-    CLIENT_SECRET: '9877d7359323465c82f6ea8893998ee5',
-    REDIRECT_URI: 'https://ais-dev-r6cxhzfuu5mca3ev4cd5ki-397759700099.us-east1.run.app/api/spotify/callback',
+    CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || '',
+    CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || '',
+    REDIRECT_URI: process.env.SPOTIFY_REDIRECT_URI || '',
     SCOPES: [
         'user-read-private',
         'user-read-email',

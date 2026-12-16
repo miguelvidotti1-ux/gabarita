@@ -2,6 +2,7 @@
  * Mercado Pago Frontend Client Service
  * Interacts with /api/mercadopago/* server endpoints
  */
+import { authFetch } from '../utils/authFetch';
 
 export interface PreferenceResponse {
   id: string;
@@ -44,7 +45,7 @@ export class MercadoPagoService {
     userEmail?: string;
     userName?: string;
   }): Promise<PreferenceResponse> {
-    const res = await fetch('/api/mercadopago/criar-preferencia', {
+    const res = await authFetch('/api/mercadopago/criar-preferencia', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -71,7 +72,7 @@ export class MercadoPagoService {
     userEmail?: string;
     userName?: string;
   }): Promise<PixPaymentResponse> {
-    const res = await fetch('/api/mercadopago/criar-pix', {
+    const res = await authFetch('/api/mercadopago/criar-pix', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -96,7 +97,7 @@ export class MercadoPagoService {
     status: string;
     status_detail?: string;
   }> {
-    const res = await fetch(`/api/mercadopago/consultar-pagamento/${paymentId}`);
+    const res = await authFetch(`/api/mercadopago/consultar-pagamento/${paymentId}`);
     const text = await res.text();
     let data: any = {};
     try {
@@ -125,7 +126,7 @@ export class MercadoPagoService {
     payment_method?: string;
   }> {
     try {
-      const res = await fetch('/api/mercadopago/verificar-status', {
+      const res = await authFetch('/api/mercadopago/verificar-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),

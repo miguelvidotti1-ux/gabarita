@@ -58,13 +58,33 @@
         } catch (e) {}
       })();
     </script>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-MD9V98HE12"></script>
+    <!-- Google Analytics (LGPD: carregado apenas após consentimento explícito) -->
     <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-MD9V98HE12');
+      (function() {
+        var loaded = false;
+        function enableGtag() {
+          if (loaded) return;
+          loaded = true;
+          window.dataLayer = window.dataLayer || [];
+          window.gtag = function(){ window.dataLayer.push(arguments); };
+          window.gtag('js', new Date());
+          window.gtag('config', 'G-MD9V98HE12', { anonymize_ip: true });
+          var s = document.createElement('script');
+          s.async = true;
+          s.src = 'https://www.googletagmanager.com/gtag/js?id=G-MD9V98HE12';
+          document.head.appendChild(s);
+        }
+        try {
+          if (localStorage.getItem('gabarita_cookie_consent') === 'all') {
+            enableGtag();
+          }
+        } catch (_) {}
+        window.addEventListener('gabarita:cookie-consent', function(ev) {
+          if (ev && ev.detail && ev.detail.choice === 'all') {
+            enableGtag();
+          }
+        });
+      })();
     </script>
   </head>
   <body class="bg-[var(--bg-main)] text-[var(--text-main)]">
@@ -110,10 +130,26 @@
       </div>
     </div>
     <script>
-      // ========== SPOTIFY AUTH — FRONTEND ==========
+      // ========== SPOTIFY AUTH — FRONTEND (Cookies HttpOnly) ==========
 
       let spotifyAuthWindow = null;
       let spotifyAuthInterval = null;
+
+      function escHtml(v) {
+        return String(v == null ? '' : v)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function safeImgUrl(url) {
+        if (!url) return '';
+        var s = String(url).trim();
+        if (/^(https?:\/\/|data:image\/)/i.test(s)) return escHtml(s);
+        return '';
+      }
 
       function mostrarToast(type, message) {
         if (window.vestHubToast) {
@@ -124,48 +160,35 @@
       }
 
       function conectarSpotify() {
-        // Abrir popup de autenticação
         var authUrl = '/api/spotify/login';
         spotifyAuthWindow = window.open(authUrl, 'spotifyAuth', 'width=500,height=700,scrollbars=yes');
 
-        // Monitorar fechamento do popup (Problema 5)
         spotifyAuthInterval = setInterval(function() {
           if (spotifyAuthWindow && spotifyAuthWindow.closed) {
             clearInterval(spotifyAuthInterval);
-            // Verificar se o token chegou via localStorage (fallback)
-            var token = localStorage.getItem('spotify_access_token');
-            if (token) {
-              onSpotifyConnected(token);
-            } else {
-              // Se não chegou, verificar se o usuário fechou manualmente
-              console.log('Popup fechado sem token');
-            }
+            fetch('/api/spotify/status', { credentials: 'include' })
+              .then(function(r) { return r.json(); })
+              .then(function(data) {
+                if (data && data.connected) {
+                  onSpotifyConnected();
+                }
+              })
+              .catch(function() {});
             spotifyAuthWindow = null;
           }
         }, 500);
 
-        // Escutar postMessage do popup
         window.addEventListener('message', handleSpotifyMessage, false);
       }
 
       function handleSpotifyMessage(event) {
+        if (event.origin !== window.location.origin) return;
         var data = event.data;
         if (!data) return;
 
         if (data.type === 'spotify_auth_success' || data.type === 'SPOTIFY_AUTH_SUCCESS') {
-          // Token recebido via postMessage
-          var token = data.access_token || data.token;
-          var refresh = data.refresh_token;
-          var expiresIn = data.expires_in || 3600;
-
-          localStorage.setItem('spotify_access_token', token);
-          if (refresh) localStorage.setItem('spotify_refresh_token', refresh);
-          localStorage.setItem('spotify_expires_at', Date.now() + (expiresIn * 1000));
-
-          onSpotifyConnected(token);
+          onSpotifyConnected();
           window.removeEventListener('message', handleSpotifyMessage);
-
-          // Fechar popup se ainda aberto
           if (spotifyAuthWindow && !spotifyAuthWindow.closed) {
             spotifyAuthWindow.close();
           }
@@ -178,8 +201,7 @@
         }
       }
 
-      function onSpotifyConnected(accessToken) {
-        // Atualizar UI
+      function onSpotifyConnected() {
         var statusEl = document.getElementById('spotify-status');
         if (statusEl) {
           statusEl.innerHTML = '<div class="pulse" style="width:8px;height:8px;border-radius:50%;background:#1DB954;display:inline-block;margin-right:6px;"></div><span>Conectado</span>';
@@ -187,19 +209,15 @@
           statusEl.style.color = '#1DB954';
         }
 
-        // Carregar playlists do usuário
-        carregarPlaylistsUsuario(accessToken);
-
+        carregarPlaylistsUsuario();
         mostrarToast('success', 'Spotify conectado com sucesso!');
-
-        // Notificar componentes React caso estejam ativos
-        window.dispatchEvent(new CustomEvent('spotify:connected', { detail: { token: accessToken } }));
+        window.dispatchEvent(new CustomEvent('spotify:connected'));
       }
 
-      // ========== CARREGAR PLAYLISTS DO USUÁRIO (CORRIGIDO) ==========
-      function carregarPlaylistsUsuario(accessToken) {
+      // ========== CARREGAR PLAYLISTS DO USUÁRIO ==========
+      function carregarPlaylistsUsuario() {
         fetch('/api/spotify/minhas-playlists', {
-          headers: { 'Authorization': 'Bearer ' + accessToken }
+          credentials: 'include'
         })
         .then(function(r) { return r.json(); })
         .then(function(data) {
@@ -211,26 +229,21 @@
           var grid = document.getElementById('spotify-categories');
           if (!grid) return;
 
-          // Limpar categorias existentes (opcional — comente se quiser manter as pré-definidas)
-          // grid.innerHTML = '';
-
-          // Adicionar separador "Minhas Playlists"
           var separador = document.createElement('div');
           separador.style.cssText = 'width:100%; font-size:11px; font-weight:600; color:#737373; text-transform:uppercase; letter-spacing:0.08em; padding:8px 0 4px; margin-top:8px;';
           separador.textContent = 'Minhas Playlists (' + data.total + ')';
           grid.appendChild(separador);
 
-          // Adicionar cada playlist do usuário
           data.playlists.forEach(function(playlist) {
             var div = document.createElement('div');
             div.className = 'spotify-category';
             div.style.cssText = 'position:relative; padding-left:44px; cursor:pointer;';
 
-            // Ícone de playlist
             var icon = document.createElement('div');
             icon.style.cssText = 'position:absolute; left:8px; top:50%; transform:translateY(-50%); width:28px; height:28px; border-radius:6px; overflow:hidden; background:#262626; display:flex; align-items:center; justify-content:center;';
 
-            if (playlist.image) {
+            var imgSrc = safeImgUrl(playlist.image);
+            if (imgSrc) {
               var img = document.createElement('img');
               img.src = playlist.image;
               img.style.cssText = 'width:100%; height:100%; object-fit:cover;';
@@ -240,20 +253,16 @@
             }
             div.appendChild(icon);
 
-            // Nome da playlist + contador de faixas
             var label = document.createElement('span');
             label.textContent = playlist.name + ' (' + playlist.tracks_total + ')';
             div.appendChild(label);
 
-            // Click — carregar músicas da playlist no player
             div.onclick = function() {
-              // Trocar o embed para tocar a playlist
               var embed = document.getElementById('spotify-embed');
               if (embed) {
-                embed.src = 'https://open.spotify.com/embed/playlist/' + playlist.id + '?utm_source=generator&theme=0';
+                embed.src = 'https://open.spotify.com/embed/playlist/' + encodeURIComponent(playlist.id) + '?utm_source=generator&theme=0';
               }
 
-              // Atualizar now playing
               var npTrack = document.getElementById('np-track');
               if (npTrack) npTrack.textContent = playlist.name;
 
@@ -266,7 +275,6 @@
                 setTimeout(function() { badge.textContent = 'Tocando'; }, 800);
               }
 
-              // Marcar como ativa
               var todas = document.querySelectorAll('.spotify-category');
               for (var i = 0; i < todas.length; i++) { todas[i].classList.remove('active'); }
               div.classList.add('active');
@@ -285,10 +293,8 @@
 
       // ========== CARREGAR MÚSICAS DE UMA PLAYLIST ESPECÍFICA ==========
       function carregarMusicasPlaylist(playlistId, playlistName) {
-        var token = localStorage.getItem('spotify_access_token');
-
         fetch('/api/spotify/playlist-tracks?playlist_id=' + encodeURIComponent(playlistId), {
-          headers: { 'Authorization': 'Bearer ' + token }
+          credentials: 'include'
         })
         .then(function(r) { return r.json(); })
         .then(function(data) {
@@ -296,8 +302,6 @@
             mostrarToast('error', data.error);
             return;
           }
-
-          // Abrir modal com a lista de músicas
           abrirModalMusicas(playlistName, data.musicas);
         })
         .catch(function(err) {
@@ -308,7 +312,6 @@
 
       // ========== MODAL DE MÚSICAS ==========
       function abrirModalMusicas(nomePlaylist, musicas) {
-        // Criar modal se não existir
         var modalExistente = document.getElementById('modal-musicas');
         if (modalExistente) modalExistente.remove();
 
@@ -319,10 +322,12 @@
         var card = document.createElement('div');
         card.style.cssText = 'background:#1A1A1A; border:1px solid #262626; border-radius:20px; width:560px; max-width:100%; max-height:80vh; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 20px 60px rgba(0,0,0,0.5);';
 
-        // Header
         var header = document.createElement('div');
         header.style.cssText = 'padding:20px 24px; border-bottom:1px solid #262626; display:flex; align-items:center; justify-content:space-between;';
-        header.innerHTML = '<h3 style="font-size:18px; font-weight:700; color:#FAFAFA;">' + nomePlaylist + ' (' + musicas.length + ')</h3>';
+        var titleEl = document.createElement('h3');
+        titleEl.style.cssText = 'font-size:18px; font-weight:700; color:#FAFAFA;';
+        titleEl.textContent = String(nomePlaylist || 'Playlist') + ' (' + (musicas ? musicas.length : 0) + ')';
+        header.appendChild(titleEl);
 
         var closeBtn = document.createElement('button');
         closeBtn.style.cssText = 'width:36px; height:36px; border-radius:50%; border:none; background:#262626; color:#A3A3A3; cursor:pointer; display:flex; align-items:center; justify-content:center;';
@@ -331,38 +336,35 @@
         header.appendChild(closeBtn);
         card.appendChild(header);
 
-        // Lista de músicas
         var lista = document.createElement('div');
         lista.style.cssText = 'padding:16px 24px; overflow-y:auto; flex:1;';
 
-        musicas.forEach(function(musica, index) {
+        (musicas || []).forEach(function(musica, index) {
           var item = document.createElement('div');
           item.style.cssText = 'display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:8px; cursor:pointer; transition:all 0.15s; margin-bottom:4px;';
 
           item.onmouseenter = function() { item.style.background = '#262626'; };
           item.onmouseleave = function() { item.style.background = 'transparent'; };
 
-          // Número
           var num = document.createElement('span');
           num.style.cssText = 'font-size:13px; color:#737373; width:24px; text-align:right; flex-shrink:0;';
-          num.textContent = (index + 1);
+          num.textContent = String(index + 1);
           item.appendChild(num);
 
-          // Capa do álbum
           var art = document.createElement('div');
           art.style.cssText = 'width:40px; height:40px; border-radius:6px; overflow:hidden; background:#262626; flex-shrink:0;';
-          if (musica.image) {
-            art.innerHTML = '<img src="' + musica.image + '" style="width:100%; height:100%; object-fit:cover;">';
+          var safeArt = safeImgUrl(musica.image);
+          if (safeArt) {
+            art.innerHTML = '<img src="' + safeArt + '" style="width:100%; height:100%; object-fit:cover;">';
           } else {
             art.style.display = 'flex';
             art.style.alignItems = 'center';
             art.style.justifyContent = 'center';
             art.style.color = '#737373';
-            art.innerHTML = '♪';
+            art.textContent = '♪';
           }
           item.appendChild(art);
 
-          // Info
           var info = document.createElement('div');
           info.style.cssText = 'flex:1; min-width:0;';
 
@@ -377,7 +379,6 @@
           info.appendChild(artista);
           item.appendChild(info);
 
-          // Duração
           var durMin = Math.floor(musica.duration_ms / 60000);
           var durSeg = Math.floor((musica.duration_ms % 60000) / 1000);
           var duracao = document.createElement('span');
@@ -385,12 +386,10 @@
           duracao.textContent = durMin + ':' + (durSeg < 10 ? '0' : '') + durSeg;
           item.appendChild(duracao);
 
-          // Click — tocar a música
           item.onclick = function() {
-            // Trocar embed para a faixa específica
             var embed = document.getElementById('spotify-embed');
             if (embed) {
-              embed.src = 'https://open.spotify.com/embed/track/' + musica.id + '?utm_source=generator&theme=0';
+              embed.src = 'https://open.spotify.com/embed/track/' + encodeURIComponent(musica.id) + '?utm_source=generator&theme=0';
             }
 
             var npTrack = document.getElementById('np-track');
@@ -415,7 +414,6 @@
         card.appendChild(lista);
         modal.appendChild(card);
 
-        // Fechar ao clicar fora
         modal.onclick = function(e) {
           if (e.target === modal) modal.remove();
         };
@@ -426,7 +424,7 @@
       function trocarPlaylistComId(playlistId, trackName, trackDesc) {
         var embed = document.getElementById('spotify-embed');
         if (embed) {
-          embed.src = 'https://open.spotify.com/embed/playlist/' + playlistId + '?utm_source=generator&theme=0';
+          embed.src = 'https://open.spotify.com/embed/playlist/' + encodeURIComponent(playlistId) + '?utm_source=generator&theme=0';
         }
 
         var trackEl = document.getElementById('np-track');
@@ -444,58 +442,35 @@
         mostrarToast('success', 'Playlist trocada: ' + trackName);
       }
 
-      // Verificar token expirado e renovar automaticamente
+      // Renovação transparente via cookies HttpOnly (sem refresh_token em URL ou localStorage)
       function verificarTokenSpotify() {
-        var expiresAt = localStorage.getItem('spotify_expires_at');
-        if (!expiresAt) return;
-
-        // Se expira em menos de 5 minutos, renovar
-        if (Date.now() > parseInt(expiresAt) - 300000) {
-          var refreshToken = localStorage.getItem('spotify_refresh_token');
-          if (refreshToken) {
-            fetch('/api/spotify/refresh?refresh_token=' + encodeURIComponent(refreshToken))
-              .then(function(r) { return r.json(); })
-              .then(function(data) {
-                if (data.access_token) {
-                  localStorage.setItem('spotify_access_token', data.access_token);
-                  localStorage.setItem('spotify_expires_at', Date.now() + (data.expires_in * 1000));
-                }
-              })
-              .catch(function(err) { console.error('Erro ao renovar token:', err); });
-          }
-        }
+        fetch('/api/spotify/refresh', {
+          method: 'POST',
+          credentials: 'include'
+        }).catch(function() {});
       }
-
-      // Verificar ao carregar a página
-      verificarTokenSpotify();
-      setInterval(verificarTokenSpotify, 60000); // a cada 1 minuto
 
       // Funções para estilos musicais e criação de playlist
       function listarEstilos() {
-        return fetch('/api/spotify/estilos')
+        return fetch('/api/spotify/estilos', { credentials: 'include' })
           .then(function(r) { return r.json(); });
       }
 
       function buscarPorEstilo(estiloId) {
-        var token = localStorage.getItem('spotify_access_token');
         return fetch('/api/spotify/buscar-por-estilo?estilo=' + encodeURIComponent(estiloId), {
-          headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+          credentials: 'include'
         }).then(function(r) { return r.json(); });
       }
 
       function criarPlaylist(nome, descricao, trackUris) {
-        var token = localStorage.getItem('spotify_access_token');
         return fetch('/api/spotify/criar-playlist', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': 'Bearer ' + token } : {})
-          },
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             nome: nome,
             descricao: descricao,
-            track_uris: trackUris,
-            access_token: token
+            track_uris: trackUris
           })
         }).then(function(r) { return r.json(); });
       }
@@ -966,14 +941,20 @@
 
     // ========== ABRIR / FECHAR MODAL ==========
     function abrirCriadorPlaylist() {
-        var token = localStorage.getItem('spotify_access_token');
-        if (!token) {
-            mostrarToast('error', 'Conecte o Spotify primeiro!');
-            return;
-        }
-        document.getElementById('playlist-creator').style.display = 'flex';
-        carregarEstilos();
-        obterUserId();
+        fetch('/api/spotify/status', { credentials: 'include' })
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (!data || !data.connected) {
+                    mostrarToast('error', 'Conecte o Spotify primeiro!');
+                    return;
+                }
+                document.getElementById('playlist-creator').style.display = 'flex';
+                carregarEstilos();
+                obterUserId();
+            })
+            .catch(function() {
+                mostrarToast('error', 'Conecte o Spotify primeiro!');
+            });
     }
 
     function fecharCriadorPlaylist() {
@@ -991,9 +972,8 @@
 
     // ========== OBTER USER ID DO SPOTIFY ==========
     function obterUserId() {
-        var token = localStorage.getItem('spotify_access_token');
         fetch('/api/spotify/me', {
-            headers: { 'Authorization': 'Bearer ' + token }
+            credentials: 'include'
         })
         .then(function(r) { return r.json(); })
         .then(function(data) {
@@ -1026,10 +1006,10 @@
             div.className = 'pc-estilo-card';
             div.onclick = function() { selecionarEstilo(div, estilo); };
             div.innerHTML =
-                '<span class="pc-estilo-emoji">' + estilo.icon + '</span>' +
+                '<span class="pc-estilo-emoji">' + escHtml(estilo.icon) + '</span>' +
                 '<div class="pc-estilo-info">' +
-                    '<div class="pc-estilo-nome">' + estilo.nome + '</div>' +
-                    '<div class="pc-estilo-desc">' + estilo.descricao + '</div>' +
+                    '<div class="pc-estilo-nome">' + escHtml(estilo.nome) + '</div>' +
+                    '<div class="pc-estilo-desc">' + escHtml(estilo.descricao) + '</div>' +
                 '</div>' +
                 '<div class="pc-estilo-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 13l4 4L19 7"/></svg></div>';
             grid.appendChild(div);
@@ -1045,7 +1025,6 @@
         cardEl.classList.add('selected');
         pcEstado.estiloSelecionado = estilo;
 
-        // Auto-avançar para passo 2
         setTimeout(function() { irPasso2(); }, 300);
     }
 
@@ -1056,11 +1035,10 @@
         document.getElementById('pc-loading').style.display = 'flex';
         document.getElementById('pc-musicas-list').innerHTML = '';
 
-        var token = localStorage.getItem('spotify_access_token');
         var estiloId = pcEstado.estiloSelecionado.id;
 
-        fetch('/api/spotify/buscar-por-estilo?estilo=' + estiloId, {
-            headers: { 'Authorization': 'Bearer ' + token }
+        fetch('/api/spotify/buscar-por-estilo?estilo=' + encodeURIComponent(estiloId), {
+            credentials: 'include'
         })
         .then(function(r) { return r.json(); })
         .then(function(data) {
@@ -1084,8 +1062,8 @@
         var lista = document.getElementById('pc-musicas-list');
         lista.innerHTML = '';
 
-        musicas.forEach(function(musica) {
-            pcEstado.musicasSelecionadas[musica.id] = true; // pré-selecionar todas
+        (musicas || []).forEach(function(musica) {
+            pcEstado.musicasSelecionadas[musica.id] = true;
 
             var duracaoMin = Math.floor(musica.duration_ms / 60000);
             var duracaoSeg = Math.floor((musica.duration_ms % 60000) / 1000);
@@ -1095,18 +1073,19 @@
             div.className = 'pc-musica-item selected';
             div.onclick = function() { toggleMusica(div, musica); };
 
-            var imgHtml = musica.image
-                ? '<img class="pc-musica-art" src="' + musica.image + '" alt="">'
+            var safeArt = safeImgUrl(musica.image);
+            var imgHtml = safeArt
+                ? '<img class="pc-musica-art" src="' + safeArt + '" alt="">'
                 : '<div class="pc-musica-art" style="display:flex;align-items:center;justify-content:center;color:#737373;font-size:18px;">♪</div>';
 
             div.innerHTML =
                 '<div class="pc-musica-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 13l4 4L19 7"/></svg></div>' +
                 imgHtml +
                 '<div class="pc-musica-info">' +
-                    '<div class="pc-musica-nome">' + musica.name + '</div>' +
-                    '<div class="pc-musica-artista">' + musica.artist + '</div>' +
+                    '<div class="pc-musica-nome">' + escHtml(musica.name) + '</div>' +
+                    '<div class="pc-musica-artista">' + escHtml(musica.artist) + '</div>' +
                 '</div>' +
-                '<div class="pc-musica-duracao">' + duracaoStr + '</div>';
+                '<div class="pc-musica-duracao">' + escHtml(duracaoStr) + '</div>';
             lista.appendChild(div);
         });
     }
@@ -1135,15 +1114,13 @@
         document.getElementById('pc-step-2').style.display = 'none';
         document.getElementById('pc-step-3').style.display = 'block';
 
-        // Pré-preencher nome
         var nomePadrao = 'Gabarita — ' + pcEstado.estiloSelecionado.nome;
         document.getElementById('pc-nome').value = nomePadrao;
         document.getElementById('pc-descricao').value = 'Playlist de estudo criada no Gabarita • ' + pcEstado.estiloSelecionado.nome;
 
-        // Resumo
         document.getElementById('pc-resumo').innerHTML =
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>' +
-            '<strong>' + selecionadas.length + '</strong> músicas selecionadas • Estilo: <strong>' + pcEstado.estiloSelecionado.nome + '</strong>';
+            '<strong>' + escHtml(selecionadas.length) + '</strong> músicas selecionadas • Estilo: <strong>' + escHtml(pcEstado.estiloSelecionado.nome) + '</strong>';
     }
 
     function voltarPasso2() {
@@ -1156,7 +1133,6 @@
         var btn = document.getElementById('btn-criar-playlist');
         var nome = document.getElementById('pc-nome').value.trim();
         var descricao = document.getElementById('pc-descricao').value.trim();
-        var token = localStorage.getItem('spotify_access_token');
 
         if (!nome) {
             mostrarToast('error', 'Digite um nome para a playlist');
@@ -1182,9 +1158,9 @@
 
         fetch('/api/spotify/criar-playlist', {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                access_token: token,
                 user_id: pcEstado.userId,
                 nome: nome,
                 descricao: descricao,
@@ -1201,7 +1177,6 @@
                 return;
             }
 
-            // Sucesso
             document.getElementById('pc-step-3').style.display = 'none';
             document.getElementById('pc-step-4').style.display = 'block';
             document.getElementById('pc-success-text').textContent =
@@ -1411,17 +1386,21 @@ window.Cronograma = (() => {
   const MATERIAS = ['Matemática','Física','Química','Biologia','História',
                     'Geografia','Português','Redação','Filosofia','Sociologia','Inglês'];
 
+  async function getCronogramaHeaders(withJson) {
+    const headers = withJson ? { 'Content-Type': 'application/json' } : {};
+    try {
+      if (typeof window.__getGabaritaAuthHeader === 'function') {
+        const auth = await window.__getGabaritaAuthHeader();
+        if (auth && auth.Authorization) headers['Authorization'] = auth.Authorization;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   async function carregar() {
     try {
-      const headers = {};
-      try {
-        const sessao = localStorage.getItem('vestibularpro_session_user');
-        if (sessao) {
-          const u = JSON.parse(sessao);
-          if (u.uid) headers['x-usuario-id'] = u.uid;
-        }
-      } catch (_) {}
-      const r = await fetch('/api/cronograma', { headers });
+      const headers = await getCronogramaHeaders(false);
+      const r = await fetch('/api/cronograma', { headers, credentials: 'include' });
       const d = await r.json();
       if (d.existe && Array.isArray(d.cronograma?.semanas)) return d.cronograma.semanas;
     } catch (e) {}
@@ -1446,12 +1425,15 @@ window.Cronograma = (() => {
     const botoes = document.querySelectorAll('#btn-abrir-cronograma');
     botoes.forEach(function(b) { b.textContent = 'Gerando cronograma...'; });
     try {
+      const headers = await getCronogramaHeaders(true);
       const r = await fetch('/api/gemini/study-plan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
+        credentials: 'include',
         body: JSON.stringify({ weakSubjects: [], upcomingExams: [], weeks: 8 })
       });
-      semanas = await r.json();
+      const parsed = await r.json();
+      semanas = Array.isArray(parsed) ? parsed : [];
     } catch (e) {
       semanas = [];
     }
@@ -1522,10 +1504,10 @@ window.Cronograma = (() => {
 
   function linhaSemana(sem, i) {
     return `<div style="display:flex;gap:10px;align-items:center;background:#1A2130;border-radius:10px;padding:10px 12px;margin-bottom:8px;">
-      <span style="min-width:52px;color:#60A5FA;font-weight:700;">Sem ${sem.week ?? i+1}</span>
-      <span data-editavel data-campo="topic" data-indice="${i}" style="flex:1;cursor:pointer;">${sem.topic || '—'}</span>
-      <span data-editavel data-campo="focus" data-indice="${i}" style="flex:1;color:#9E9E9E;cursor:pointer;">${sem.focus || '—'}</span>
-      <span data-editavel data-campo="estimatedHours" data-indice="${i}" style="min-width:56px;text-align:right;cursor:pointer;color:#60A5FA;">${sem.estimatedHours ?? 0}h</span>
+      <span style="min-width:52px;color:#60A5FA;font-weight:700;">Sem ${escHtml(sem.week ?? i+1)}</span>
+      <span data-editavel data-campo="topic" data-indice="${i}" style="flex:1;cursor:pointer;">${escHtml(sem.topic || '—')}</span>
+      <span data-editavel data-campo="focus" data-indice="${i}" style="flex:1;color:#9E9E9E;cursor:pointer;">${escHtml(sem.focus || '—')}</span>
+      <span data-editavel data-campo="estimatedHours" data-indice="${i}" style="min-width:56px;text-align:right;cursor:pointer;color:#60A5FA;">${escHtml(sem.estimatedHours ?? 0)}h</span>
       <span style="display:flex;gap:2px;">
         <button data-acao="subir" data-indice="${i}" title="Subir" style="background:none;border:none;color:#9E9E9E;cursor:pointer;">↑</button>
         <button data-acao="descer" data-indice="${i}" title="Descer" style="background:none;border:none;color:#9E9E9E;cursor:pointer;">↓</button>
@@ -1539,12 +1521,14 @@ window.Cronograma = (() => {
     const status = document.getElementById('status-cronograma');
     if (status) { status.style.color = '#60A5FA'; status.textContent = 'Regenerando semana ' + semanas[i].week + '...'; }
     try {
+      const headers = await getCronogramaHeaders(true);
       const r = await fetch('/api/cronograma/regenerar-semana', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
+        credentials: 'include',
         body: JSON.stringify({
           week: semanas[i].week,
-          weakSubjects: [], // opcional: passe as matérias fracas do onboarding aqui
+          weakSubjects: [],
           upcomingExams: []
         })
       });
@@ -1568,17 +1552,11 @@ window.Cronograma = (() => {
       localStorage.setItem('cronograma_semanas_salvas', JSON.stringify(semanas));
     } catch (_) {}
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      try {
-        const sessao = localStorage.getItem('vestibularpro_session_user');
-        if (sessao) {
-          const u = JSON.parse(sessao);
-          if (u.uid) headers['x-usuario-id'] = u.uid;
-        }
-      } catch (_) {}
+      const headers = await getCronogramaHeaders(true);
       const r = await fetch('/api/cronograma', {
         method: 'POST',
         headers,
+        credentials: 'include',
         body: JSON.stringify({ cronograma: semanas })
       });
       const d = await r.json();
@@ -1631,16 +1609,13 @@ window.Simulado = (() => {
       .replace(/'/g, '&#39;');
   }
 
-  function authHeaders() {
+  async function authHeaders() {
     const headers = { 'Content-Type': 'application/json' };
     try {
-      const sessao = localStorage.getItem('vestibularpro_session_user');
-      if (sessao) {
-        const u = JSON.parse(sessao);
-        if (u.uid || u.email) headers['x-usuario-id'] = u.uid || u.email;
+      if (typeof window.__getGabaritaAuthHeader === 'function') {
+        const auth = await window.__getGabaritaAuthHeader();
+        if (auth && auth.Authorization) headers['Authorization'] = auth.Authorization;
       }
-      const token = localStorage.getItem('vestibularpro_auth_token');
-      if (token) headers['Authorization'] = `Bearer ${token}`;
     } catch (_) {}
     return headers;
   }
@@ -1736,7 +1711,8 @@ window.Simulado = (() => {
     try {
       const r = await fetch('/api/simulado/criar', {
         method: 'POST',
-        headers: authHeaders(),
+        headers: await authHeaders(),
+        credentials: 'include',
         body: JSON.stringify(payload),
       });
       const d = await r.json();
@@ -1846,7 +1822,8 @@ window.Simulado = (() => {
     try {
       const r = await fetch(`/api/simulado/${encodeURIComponent(atual.id)}/finalizar`, {
         method: 'POST',
-        headers: authHeaders(),
+        headers: await authHeaders(),
+        credentials: 'include',
         body: JSON.stringify({ respostas: Object.entries(respostas).map(([id, escolha]) => ({ id, escolha })) }),
       });
       const d = await r.json();

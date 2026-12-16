@@ -17,43 +17,84 @@ import { chatStore } from "./server/chatStore";
 import { onboardingStore, PERGUNTAS_ONBOARDING, MATERIAS, HORAS_MAP } from "./server/onboardingStore";
 import { boletimStore, ServicoBoletim, ServicoAnaliseNotas } from "./server/boletimStore";
 import multer from "multer";
-import { randomBytes, scryptSync, timingSafeEqual, createHmac } from "crypto";
+import { randomBytes } from "crypto";
 import { mercadoPagoRouter, PLANOS_PADRAO } from "./server/mercadoPagoRoutes";
 import { createSisuRouter } from "./server/routes/sisu";
 import { createTreinoRouter } from "./server/routes/treino";
 import { ai, generateWithFallback } from "./server/geminiClient";
+import {
+  requireAuth,
+  requireAdmin,
+  resolveAuthenticatedUser,
+  AuthenticatedRequest,
+} from "./server/authMiddleware";
+import {
+  securityHeadersMiddleware,
+  strictCorsMiddleware,
+  createRateLimiter,
+  createSessionToken,
+  verifySessionToken,
+  revokeTokenJti,
+  revokeAllUserSessions,
+  validatePasswordStrength,
+  hashPassword,
+  verifyPassword,
+  validateImageBuffer,
+  validateUploadBuffer,
+  verifyTotpCode,
+  getTurnstileConfig,
+  verifyTurnstileToken,
+  timingSafeEqualStr,
+  SESSION_COOKIE_NAME,
+} from "./server/securityMiddleware";
+import { logSecurityEvent, getRecentAuditLogs, getClientIp, maskEmail } from "./server/auditLogger";
+import { deleteVerifiedSubscription, getVerifiedSubscription, recordActivatedSubscription } from "./server/subscriptionStore";
 
 async function startServer() {
   const app = express();
+  app.disable("x-powered-by");
   const PORT = 3000;
-  app.use(express.json({ limit: "20mb" }));
+  app.set("trust proxy", 1);
+  app.use(securityHeadersMiddleware);
   app.use(cookieParser());
+  app.use(strictCorsMiddleware);
+  app.use(express.json({ limit: "2mb" }));
+  const largeUploadJson = express.json({ limit: "12mb" });
+
+  const aiRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 30,
+    keyPrefix: "ai",
+    keyFn: (req) => (req as AuthenticatedRequest).authUser?.uid || getClientIp(req) || "anon",
+    message: "Limite de requisições de IA atingido. Aguarde alguns segundos.",
+  });
+
+  const authRateLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    keyPrefix: "auth",
+    message: "Muitas tentativas de autenticação. Aguarde alguns minutos.",
+  });
 
   // ========== MULTER (upload de arquivos) — deve vir ANTES de qualquer rota ==========
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 8 * 1024 * 1024 } // 8 MB
   });
-  const ALLOWED_FOTO = new Set(["png", "jpg", "jpeg", "webp"]);
-  // ========== SEGURANÇA: credenciais, tokens assinados e limites ==========
+
+  // ========== SEGURANÇA: credenciais locais, limites e chaves VIP ==========
   const DATA_DIR = path.join(process.cwd(), "data");
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
 
-  // Secret que assina os tokens (persistido para sobreviver a reinícios)
-  const AUTH_SECRET_PATH = path.join(DATA_DIR, "auth_secret.txt");
-  function carregarAuthSecret(): string {
-    try {
-      const salvo = fs.readFileSync(AUTH_SECRET_PATH, "utf-8").trim();
-      if (salvo.length >= 32) return salvo;
-    } catch (_) {}
-    const novo = randomBytes(32).toString("hex");
-    try { fs.writeFileSync(AUTH_SECRET_PATH, novo, "utf-8"); } catch (_) {}
-    return novo;
-  }
-  const AUTH_SECRET = carregarAuthSecret();
-
   // Senhas: guarda SOMENTE hash scrypt + salt (nunca a senha)
-  interface Credencial { salt: string; hash: string; criado_em: string; }
+  interface Credencial {
+    uid?: string;
+    nome?: string;
+    role?: "admin" | "user";
+    salt: string;
+    hash: string;
+    criado_em: string;
+  }
   const CREDENCIAIS_PATH = path.join(DATA_DIR, "usuarios_credenciais.json");
   function carregarCredenciais(): Record<string, Credencial> {
     try {
@@ -64,9 +105,6 @@ async function startServer() {
   }
   function salvarCredenciais(mapa: Record<string, Credencial>): void {
     try { fs.writeFileSync(CREDENCIAIS_PATH, JSON.stringify(mapa, null, 2), "utf-8"); } catch (_) {}
-  }
-  function hashSenha(senha: string, salt: string): string {
-    return scryptSync(senha, salt, 64).toString("hex");
   }
 
   // Rate limit de login: por e-mail (5 tentativas/15 min) e por IP (100/h)
@@ -83,37 +121,27 @@ async function startServer() {
     return true;
   }
 
-  // Valida o token assinado e devolve o e-mail (ou null se forjado/expirado)
-  function verificarToken(authHeader?: string | string[]): string | null {
-    const header = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-    if (!header || !header.startsWith("Bearer ")) return null;
-    const raw = header.substring(7).trim();
-    if (!raw.startsWith("auth_vesthub_")) return null;
-    const resto = raw.slice("auth_vesthub_".length);
-    const ponto = resto.lastIndexOf(".");
-    if (ponto <= 0) return null;
-    const b64 = resto.slice(0, ponto);
-    const assinatura = resto.slice(ponto + 1);
-    const esperada = createHmac("sha256", AUTH_SECRET).update(b64).digest("hex");
-    const a = Buffer.from(assinatura);
-    const b = Buffer.from(esperada);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    try {
-      const email = Buffer.from(b64, "base64").toString("utf-8").split(":")[0];
-      return email || null;
-    } catch (_) { return null; }
-  }
-
-  // Chaves VIP: variável de ambiente VIP_KEYS ou arquivo data/vip_keys.json
+  // Chaves VIP: somente variável de ambiente VIP_KEYS (ou arquivo local opcional fora do Git)
   const VIP_KEYS_PATH = path.join(DATA_DIR, "vip_keys.json");
+  const DEFAULT_EXPOSED_VIP_KEYS = new Set([
+    "VIP-2026-VEST",
+    "VEST-2026-VIP",
+    "PRO-VEST-2026",
+    "MEDICINA-2026",
+    "ENEM-2026-PASS",
+  ]);
   function carregarChavesVIP(): string[] {
     const doEnv = (process.env.VIP_KEYS || "")
-      .split(",").map((k) => k.trim().toUpperCase()).filter(Boolean);
+      .split(",")
+      .map((k) => k.trim().toUpperCase())
+      .filter((k) => Boolean(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k));
     if (doEnv.length) return doEnv;
     try {
       const lista = JSON.parse(fs.readFileSync(VIP_KEYS_PATH, "utf-8"));
       if (Array.isArray(lista)) {
-        return lista.map((k: any) => String(k).trim().toUpperCase()).filter(Boolean);
+        return lista
+          .map((k: any) => String(k).trim().toUpperCase())
+          .filter((k) => Boolean(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k));
       }
     } catch (_) {}
     return [];
@@ -129,36 +157,51 @@ async function startServer() {
     enviosPesquisa.set(ip, recentes);
     return true;
   }
+
   // Mount Spotify OAuth 2.0 API routes
   app.use("/api/spotify", spotifyRouter);
   // Mount Mercado Pago API routes
   app.use("/api/mercadopago", mercadoPagoRouter);
 
   // ========== FLASHCARDS GENERATOR ==========
-  app.post("/api/flashcards/generate", upload.single("file"), async (req, res) => {
-    console.log("Flashcard generation route hit!");
+  app.post("/api/flashcards/generate", requireAuth, aiRateLimiter, upload.single("file"), async (req, res) => {
     try {
-      const { prompt, difficulty, numCards } = req.body;
+      const { prompt, difficulty, numCards } = req.body || {};
       const file = req.file;
+      const safeCount = Math.max(1, Math.min(30, Number(numCards) || 5));
+      const safeDifficulty = String(difficulty || "média").slice(0, 30);
+      const safePrompt = typeof prompt === "string" ? prompt.slice(0, 8000) : "";
 
-      console.log("Request body:", req.body);
-      console.log("Request file:", req.file ? req.file.originalname : "No file");
+      if (!safePrompt && !file) {
+        return res.status(400).json({ error: "Envie um texto ou arquivo válido para gerar flashcards." });
+      }
 
-      // Prepare contents for Gemini
-      let contents: any[] = [{ text: `Gere ${numCards || 5} flashcards de dificuldade ${difficulty || 'média'}.` }];
-      if (prompt) contents.push({ text: prompt });
+      const contents: any[] = [{ text: `Gere ${safeCount} flashcards de dificuldade ${safeDifficulty}.` }];
+      if (safePrompt) contents.push({ text: safePrompt });
 
       if (file) {
-        contents.push({
-          inlineData: {
-            mimeType: file.mimetype,
-            data: file.buffer.toString("base64"),
-          },
-        });
+        const uploadCheck = validateUploadBuffer(
+          file.buffer,
+          ["image/png", "image/jpeg", "image/webp", "application/pdf", "text/plain"],
+          8 * 1024 * 1024
+        );
+        if (!uploadCheck.ok || !uploadCheck.mime) {
+          return res.status(400).json({ error: uploadCheck.reason || "Arquivo não suportado." });
+        }
+        if (uploadCheck.mime === "text/plain") {
+          contents.push({ text: file.buffer.toString("utf-8").slice(0, 20000) });
+        } else {
+          contents.push({
+            inlineData: {
+              mimeType: uploadCheck.mime,
+              data: file.buffer.toString("base64"),
+            },
+          });
+        }
       }
 
       const response = await generateWithFallback({
-        contents: contents,
+        contents,
         config: {
           responseMimeType: "application/json",
           responseSchema: {
@@ -181,7 +224,7 @@ async function startServer() {
       res.json({ cards });
     } catch (err: any) {
       console.error("Erro ao gerar flashcards:", err);
-      res.status(500).json({ error: err?.message || "Erro ao gerar flashcards" });
+      res.status(500).json({ error: "Erro ao gerar flashcards." });
     }
   });
 
@@ -230,20 +273,6 @@ async function startServer() {
     fs.writeFileSync(METRICS_FILE, JSON.stringify(dados, null, 2), "utf-8");
   }
 
-  function usuarioDaRequisicao(req: express.Request): string | null {
-    const tokenEmail = verificarToken(req.headers.authorization);
-    if (tokenEmail) return tokenEmail;
-    const headerUser = req.headers["x-usuario-id"];
-    if (typeof headerUser === "string" && headerUser.trim()) {
-      return headerUser.trim().slice(0, 200);
-    }
-    const bodyUser = req.body?.usuario;
-    if (typeof bodyUser === "string" && bodyUser.trim()) {
-      return bodyUser.trim().slice(0, 200);
-    }
-    return null;
-  }
-
   // Atualiza (ou abre) a sessão do usuário; devolve dados frescos
   function registrarAcao(email: string, agora: number, dados: ReturnType<typeof lerMetricas>) {
     const ativa = dados.sessoes.find(
@@ -252,45 +281,45 @@ async function startServer() {
     if (ativa) {
       ativa.ultimaAcao = agora;
     } else {
-      // sessão anterior ficou "aberta demais" — é ignorada no cálculo como inativa
       dados.sessoes.push({ usuario: email, primeiraAcao: agora, ultimaAcao: agora });
     }
     return dados;
   }
 
-  // ROTA: registro de navegação — o frontend chama a cada tela aberta
-  app.post("/api/track/page", (req, res) => {
+  // ROTA: registro de navegação — o frontend chama a cada tela aberta (autenticado)
+  app.post("/api/track/page", requireAuth, (req, res) => {
     try {
-      const email = usuarioDaRequisicao(req);
+      const authUser = (req as AuthenticatedRequest).authUser!;
+      const actor = authUser.email || authUser.uid;
       const pagina = typeof req.body?.pagina === "string" ? req.body.pagina.trim().slice(0, 120) : "";
-      if (!email || !pagina) {
-        return res.status(400).json({ erro: "usuario e pagina são obrigatórios" });
+      if (!pagina) {
+        return res.status(400).json({ erro: "pagina é obrigatória" });
       }
       const agora = Date.now();
       const dados = lerMetricas();
-      registrarAcao(email, agora, dados);
-      dados.paginas.push({ pagina, usuario: email, ts: agora });
-      // evita o arquivo crescer sem fim: guarda no máximo 50.000 registros
+      registrarAcao(actor, agora, dados);
+      dados.paginas.push({ pagina, usuario: actor, ts: agora });
       if (dados.paginas.length > 50000) dados.paginas = dados.paginas.slice(-40000);
       salvarMetricas(dados);
       return res.json({ ok: true });
-    } catch (e: any) {
-      return res.status(500).json({ ok: false, erro: e?.message || "Erro ao registrar navegação" });
+    } catch {
+      return res.status(500).json({ ok: false, erro: "Erro ao registrar navegação" });
     }
   });
 
-  // Endpoint de Pesquisa (suporta pesquisa rápida de satisfação e formulário PesquisaModal)
-  app.post("/api/pesquisa", (req, res) => {
+  // Endpoint de Pesquisa (suporta pesquisa rápida de satisfação autenticada e formulário PesquisaModal)
+  app.post("/api/pesquisa", async (req, res) => {
     try {
       const body = req.body || {};
+      const authUser = await resolveAuthenticatedUser(req);
 
-      // Fluxo 1: pesquisa de satisfação (0-10, funcionalidade, recomendação)
+      // Fluxo 1: pesquisa de satisfação (0-10, funcionalidade, recomendação) — exige login verificado
       if (body.nota !== undefined || body.funcionalidade !== undefined) {
-        const email = usuarioDaRequisicao(req);
+        if (!authUser) return res.status(401).json({ erro: "login necessário" });
+        const actor = authUser.email || authUser.uid;
         const { nota, funcionalidade, recomendacao } = body;
         const notaNum = Number(nota);
 
-        if (!email) return res.status(401).json({ erro: "login necessário" });
         if (!Number.isInteger(notaNum) || notaNum < 0 || notaNum > 10) {
           return res.status(400).json({ erro: "nota deve ser inteiro de 0 a 10" });
         }
@@ -300,9 +329,9 @@ async function startServer() {
 
         const agora = Date.now();
         const dados = lerMetricas();
-        registrarAcao(email, agora, dados);
+        registrarAcao(actor, agora, dados);
         dados.pesquisas.push({
-          usuario: email,
+          usuario: actor,
           nota: notaNum,
           funcionalidade: funcionalidade.trim().slice(0, 200),
           recomendacao: typeof recomendacao === "string" ? recomendacao.slice(0, 500) : "",
@@ -313,14 +342,21 @@ async function startServer() {
         return res.json({ ok: true, mensagem: "Obrigado pela avaliação!" });
       }
 
-      // Fluxo 2: Pesquisa de Mercado / PesquisaModal
-      if (!podeEnviarPesquisa(req.ip || "desconhecido")) {
+      // Fluxo 2: Pesquisa de Mercado / PesquisaModal (rate limit + Turnstile opcional)
+      const ip = getClientIp(req) || "desconhecido";
+      if (!podeEnviarPesquisa(ip)) {
         return res.status(429).json({ ok: false, erro: "Muitas respostas enviadas. Tente novamente mais tarde." });
       }
-      // Saneamento: só campos simples, com tamanho limitado
+
+      const turnstile = await verifyTurnstileToken(body.turnstileToken, ip);
+      if (!turnstile.ok) {
+        return res.status(403).json({ ok: false, erro: turnstile.reason });
+      }
+
       const limpo: Record<string, string> = {};
       let total = 0;
       for (const [campo, valor] of Object.entries(body)) {
+        if (campo === "turnstileToken") continue;
         if (typeof campo !== "string" || !campo || campo.length > 60) continue;
         let texto: string;
         if (typeof valor === "object" && valor !== null) {
@@ -339,36 +375,29 @@ async function startServer() {
         try { lista = JSON.parse(fs.readFileSync(filePath, "utf-8")); } catch (_) {}
       }
       if (!Array.isArray(lista)) lista = [];
-      const usuario = extractUsuarioId(req);
       lista.push({
         id: "pq_" + Date.now(),
-        usuario: usuario !== "usuario_padrao" ? usuario : null,
+        usuario: authUser?.uid || null,
         ...limpo,
         criado_em: new Date().toISOString(),
       });
       if (lista.length > 5000) lista = lista.slice(-5000);
       fs.writeFileSync(filePath, JSON.stringify(lista, null, 2), "utf-8");
       res.json({ ok: true, mensagem: "Pesquisa registrada com sucesso!" });
-    } catch (e: any) {
-      res.status(500).json({ ok: false, erro: e?.message || "Erro ao salvar pesquisa" });
+    } catch {
+      res.status(500).json({ ok: false, erro: "Erro ao salvar pesquisa" });
     }
   });
 
-  app.get("/api/pesquisa", (req, res) => {
+  app.get("/api/pesquisa", requireAdmin, (_req, res) => {
     try {
-      // Leitura restrita ao administrador (chave no ambiente)
-      const chaveAdmin = String(req.headers["x-admin-key"] || req.query.admin_key || "");
-      const esperada = process.env.ADMIN_KEY || "";
-      if (!esperada || chaveAdmin !== esperada) {
-        return res.status(401).json({ erro: "Acesso restrito ao administrador." });
-      }
       const filePath = path.join(DATA_DIR, "pesquisas.json");
       if (fs.existsSync(filePath)) {
         const lista = JSON.parse(fs.readFileSync(filePath, "utf-8"));
         return res.json({ total: lista.length, respostas: lista });
       }
       res.json({ total: 0, respostas: [] });
-    } catch (e: any) {
+    } catch {
       res.json({ total: 0, respostas: [] });
     }
   });
@@ -484,21 +513,13 @@ DIRETRIZES:
 - Seja claro, didático, didaticamente estruturado e empático.
 - Use formatação Markdown (negrito, listas, tópicos, código ou fórmulas) sempre que facilitar o entendimento.`;
 
-  // Helper para identificar o usuário (suporta auth token, header customizado ou fallback de sessão)
+  // Helper seguro para extrair UID autenticado da sessão verificada
   const getUsuarioId = (req: express.Request): string => {
-    const authHeader = req.headers['authorization'];
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7).trim();
-      if (token) return token.slice(0, 32);
+    const user = (req as AuthenticatedRequest).authUser;
+    if (!user?.uid) {
+      throw new Error("Usuário não autenticado");
     }
-    const headerId = req.headers['x-usuario-id'];
-    if (typeof headerId === 'string' && headerId.trim()) {
-      return headerId.trim();
-    }
-    if (req.cookies && req.cookies.gabarita_usuario_id) {
-      return req.cookies.gabarita_usuario_id;
-    }
-    return 'usuario_padrao';
+    return user.uid;
   };
 
   // Limite máximo de caracteres/tokens enviado à IA por conversa
@@ -507,7 +528,7 @@ DIRETRIZES:
   // ---------- CHAT: CONVERSAS SALVAS ----------
 
   // Lista as conversas do usuário, da mais recente para a mais antiga
-  app.get('/api/chat/conversas', (req: express.Request, res: express.Response) => {
+  app.get('/api/chat/conversas', requireAuth, (req: express.Request, res: express.Response) => {
     try {
       const usuarioId = getUsuarioId(req);
       const conversas = chatStore.listarConversas(usuarioId);
@@ -519,10 +540,10 @@ DIRETRIZES:
   });
 
   // Cria uma nova conversa vazia
-  app.post('/api/chat/conversas', (req: express.Request, res: express.Response) => {
+  app.post('/api/chat/conversas', requireAuth, (req: express.Request, res: express.Response) => {
     try {
       const usuarioId = getUsuarioId(req);
-      const titulo = (req.body?.titulo || 'Nova conversa').trim();
+      const titulo = String(req.body?.titulo || 'Nova conversa').trim().slice(0, 120);
       const nova = chatStore.criarConversa(usuarioId, titulo || 'Nova conversa');
       res.status(201).json({ conversa_id: nova.id, titulo: nova.titulo });
     } catch (err: any) {
@@ -532,7 +553,7 @@ DIRETRIZES:
   });
 
   // Restaura toda a conversa ao voltar para a página
-  app.get('/api/chat/conversas/:cid/mensagens', (req: express.Request, res: express.Response) => {
+  app.get('/api/chat/conversas/:cid/mensagens', requireAuth, (req: express.Request, res: express.Response) => {
     try {
       const usuarioId = getUsuarioId(req);
       const cid = parseInt(req.params.cid, 10);
@@ -553,7 +574,7 @@ DIRETRIZES:
   });
 
   // Exclui uma conversa e suas mensagens
-  app.delete('/api/chat/conversas/:cid', (req: express.Request, res: express.Response) => {
+  app.delete('/api/chat/conversas/:cid', requireAuth, (req: express.Request, res: express.Response) => {
     try {
       const usuarioId = getUsuarioId(req);
       const cid = parseInt(req.params.cid, 10);
@@ -577,14 +598,13 @@ DIRETRIZES:
   const handleChatRequest = async (req: express.Request, res: express.Response) => {
     try {
       const usuarioId = getUsuarioId(req);
-      const { pergunta, message, historico, history, conversa_id } = req.body;
-      const questionText = (pergunta || message || '').trim();
+      const { pergunta, message, historico, history, conversa_id } = req.body || {};
+      const questionText = String(pergunta || message || '').trim().slice(0, 4000);
 
       if (!questionText) {
         return res.status(400).json({ erro: 'Pergunta vazia', error: 'Pergunta vazia' });
       }
 
-      // 1. Obter ou criar a conversa correspondente
       let cid = conversa_id ? parseInt(String(conversa_id), 10) : null;
       let conversa = (cid && !isNaN(cid)) ? chatStore.obterConversa(cid, usuarioId) : null;
 
@@ -593,18 +613,14 @@ DIRETRIZES:
         cid = conversa.id;
       }
 
-      // 2. Se a conversa ainda tiver o título padrão, gerar título baseado na 1ª pergunta
       if (conversa.titulo === 'Nova conversa' || !conversa.titulo.trim()) {
         const tituloSugerido = questionText.length > 55 ? questionText.slice(0, 52) + '...' : questionText;
         chatStore.atualizarTitulo(conversa.id, usuarioId, tituloSugerido);
         conversa.titulo = tituloSugerido;
       }
 
-      // 3. Salvar pergunta do usuário
       chatStore.adicionarMensagem(conversa.id, usuarioId, 'user', questionText);
 
-      // 4. Histórico para a IA respeitando LIMITE_MENSAGENS
-      // Prioriza mensagens salvas da conversa (excluindo a pergunta atual recém adicionada)
       const anteriores = conversa.mensagens.slice(0, -1);
       const mensagensSelecionadas: typeof anteriores = [];
       let totalCaracteres = 0;
@@ -618,11 +634,11 @@ DIRETRIZES:
         mensagensSelecionadas.unshift(m);
       }
 
-      // Se não havia mensagens salvas suficientes mas veio raw history no payload, usa como fallback
       const rawFallback = (Array.isArray(historico) ? historico : (Array.isArray(history) ? history : []))
+        .slice(-20)
         .map((msg: any) => ({
           role: msg.role === 'ai' || msg.role === 'assistant' || msg.role === 'model' ? 'model' : 'user',
-          parts: [{ text: msg.content || msg.text || '' }],
+          parts: [{ text: String(msg.content || msg.text || '').slice(0, 2000) }],
         }))
         .filter((item: any) => item.parts[0].text.trim().length > 0);
 
@@ -633,7 +649,6 @@ DIRETRIZES:
 
       const baseHistory = contentsFromDB.length > 0 ? contentsFromDB : rawFallback;
 
-      // Garantir que a primeira mensagem não seja do model
       while (baseHistory.length > 0 && baseHistory[0].role === 'model') {
         baseHistory.shift();
       }
@@ -655,7 +670,6 @@ DIRETRIZES:
 
       const respostaTexto = response.text || 'Desculpe, não consegui formular uma resposta no momento.';
 
-      // 6. Salvar resposta do assistente no banco
       chatStore.adicionarMensagem(conversa.id, usuarioId, 'assistant', respostaTexto);
 
       res.json({
@@ -669,15 +683,15 @@ DIRETRIZES:
     } catch (err: any) {
       console.error('Erro no chat com IA:', err);
       res.status(500).json({
-        erro: 'Erro ao processar: ' + (err?.message || ''),
-        error: err?.message || 'Erro ao processar mensagem',
+        erro: 'Erro ao processar mensagem',
+        error: 'Erro ao processar mensagem',
       });
     }
   };
 
   // API Routes
-  app.post("/api/chat", handleChatRequest);
-  app.post("/api/gemini/chat", handleChatRequest);
+  app.post("/api/chat", requireAuth, aiRateLimiter, handleChatRequest);
+  app.post("/api/gemini/chat", requireAuth, aiRateLimiter, handleChatRequest);
 
   app.get("/api/chat/sugestoes", (_req, res) => {
     res.json({
@@ -694,9 +708,11 @@ DIRETRIZES:
     });
   });
 
-  app.post("/api/gemini/questions", async (req, res) => {
+  app.post("/api/gemini/questions", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { vestibular, style, subjectPrompt } = req.body;
+      const vestibular = String(req.body?.vestibular || "ENEM").slice(0, 40);
+      const style = String(req.body?.style || "padrão").slice(0, 80);
+      const subjectPrompt = String(req.body?.subjectPrompt || "").slice(0, 400);
       const prompt = `Gere questões de múltipla escolha para o vestibular ${vestibular} sobre: ${subjectPrompt}.
 Estilo: ${style}
 Formato: 5 alternativas (A-E).
@@ -814,9 +830,9 @@ Retorne APENAS um array JSON:
   });
 
   // CRIAR simulado: vestibular + matéria + dificuldade + n° de questões
-  app.post("/api/simulado/criar", async (req, res) => {
+  app.post("/api/simulado/criar", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const uid = String(req.body?.usuario_id || extractUsuarioId(req) || "usuario_padrao");
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const vestibular = String(req.body?.vestibular || "ENEM").toUpperCase().slice(0, 20);
       const materia = String(req.body?.materia || "").trim().slice(0, 60);
       const dificuldade = ["facil", "media", "dificil"].includes(String(req.body?.dificuldade))
@@ -935,9 +951,9 @@ Retorne APENAS um array JSON com EXATAMENTE ${numQuestoes} itens:
   });
 
   // Listar os meus simulados
-  app.get("/api/simulado", (req, res) => {
+  app.get("/api/simulado", requireAuth, (req, res) => {
     try {
-      const uid = String(req.query?.usuario_id || extractUsuarioId(req) || "usuario_padrao");
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const lista = (carregarSimulados()[uid] || []).map((s: any) => ({
         id: s.id, vestibular: s.vestibular, materia: s.materia,
         dificuldade: s.dificuldade, criado_em: s.criado_em,
@@ -949,15 +965,13 @@ Retorne APENAS um array JSON com EXATAMENTE ${numQuestoes} itens:
     }
   });
 
-  // Registra o resultado do simulado (quando a pessoa termina e confere)
-  app.post("/api/simulado/:id/finalizar", (req, res) => {
+  // Registra o resultado do simulado (somente o dono autenticado)
+  app.post("/api/simulado/:id/finalizar", requireAuth, (req, res) => {
     try {
-      const uid = String(req.body?.usuario_id || extractUsuarioId(req) || "usuario_padrao");
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const sid = String(req.params.id || "");
       const todos = carregarSimulados();
-      const simulado =
-        (todos[uid] || []).find((s: any) => s.id === sid) ||
-        (todos["usuario_padrao"] || []).find((s: any) => s.id === sid);
+      const simulado = (todos[uid] || []).find((s: any) => s.id === sid);
       if (!simulado) return res.status(404).json({ erro: "Simulado não encontrado." });
       const respostas = req.body?.respostas;
       if (!Array.isArray(respostas)) return res.status(400).json({ erro: "Respostas inválidas." });
@@ -977,10 +991,10 @@ Retorne APENAS um array JSON com EXATAMENTE ${numQuestoes} itens:
         percentual: Math.round((acertos / Math.max(1, simulado.questoes.length)) * 100),
       });
     } catch (err: any) {
-      return res.status(500).json({ erro: err?.message || "Erro ao finalizar simulado." });
+      return res.status(500).json({ erro: "Erro ao finalizar simulado." });
     }
   });
-  app.post("/api/gemini/essay-theme", async (req, res) => {
+  app.post("/api/gemini/essay-theme", requireAuth, aiRateLimiter, async (req, res) => {
     const { 
       vestibular = "ENEM", 
       themesContext = "", 
@@ -1086,9 +1100,11 @@ Instruções:
     }
   });
 
-  app.post("/api/gemini/study-material", async (req, res) => {
+  app.post("/api/gemini/study-material", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { vestibular, subject, topics } = req.body;
+      const vestibular = String(req.body?.vestibular || "ENEM").slice(0, 40);
+      const subject = String(req.body?.subject || "").slice(0, 80);
+      const topics = req.body?.topics;
       const prompt = `Você é um professor especialista em vestibulares brasileiros. 
 Gere materiais de estudo (resumo e mapa mental) para a disciplina de ${subject} do vestibular ${vestibular}.
 Foque nos seguintes tópicos: ${Array.isArray(topics) ? topics.join(", ") : topics}.
@@ -1155,9 +1171,9 @@ Retorne um array de objetos JSON seguindo este esquema:
     }
   });
 
-  app.post("/api/gemini/study-plan", async (req, res) => {
+  app.post("/api/gemini/study-plan", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { weakSubjects = [], upcomingExams = [], weeks = 4 } = req.body;
+      const { weakSubjects = [], upcomingExams = [], weeks = 4 } = req.body || {};
       const prompt = `Você é um mentor de estudos especialista em vestibulares.
 Com base nos pontos fracos do aluno: ${weakSubjects.join(", ")}
 E nos próximos exames: ${upcomingExams.join(", ")}
@@ -1217,6 +1233,7 @@ Retorne um array de objetos JSON seguindo este esquema:
   // Armazenamento em memória para histórico do servidor
   const serverEssayHistory: Array<{
     id: string;
+    usuario_id: string;
     banca: string;
     banca_nome: string;
     tema: string;
@@ -1227,9 +1244,10 @@ Retorne um array de objetos JSON seguindo este esquema:
   }> = [];
 
   // 2. Corrigir redação conforme a banca selecionada
-  app.post("/api/redacao/corrigir", async (req, res) => {
+  app.post("/api/redacao/corrigir", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { banca = "enem", tema, texto, proposta_numero, usuario_id } = req.body || {};
+      const usuario_id = (req as AuthenticatedRequest).authUser!.uid;
+      const { banca = "enem", tema, texto, proposta_numero } = req.body || {};
 
       if (!tema || typeof tema !== 'string' || !tema.trim()) {
         return res.status(400).json({ erro: "Tema da redação é obrigatório" });
@@ -1295,9 +1313,10 @@ Retorne um array de objetos JSON seguindo este esquema:
         resultado.generalCorrection = resultado.parecer_geral;
       }
 
-      // Registrar no histórico em memória
+      // Registrar no histórico em memória isolado por usuário
       const historyItem = {
         id: `red_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+        usuario_id,
         banca: normBanca,
         banca_nome: rubrica.nome,
         tema: tema.trim(),
@@ -1307,25 +1326,31 @@ Retorne um array de objetos JSON seguindo este esquema:
         data: new Date().toISOString(),
       };
       serverEssayHistory.unshift(historyItem);
-      if (serverEssayHistory.length > 50) serverEssayHistory.pop();
+      if (serverEssayHistory.length > 100) serverEssayHistory.pop();
 
       resultado.redacao_id = historyItem.id;
 
       return res.status(200).json({ correcao: resultado });
     } catch (err: any) {
       console.error("Erro na correção da redação pelo CorrigeBot:", err);
-      return res.status(500).json({ erro: err?.message || "Erro interno ao corrigir redação" });
+      return res.status(500).json({ erro: "Erro interno ao corrigir redação" });
     }
   });
 
-  // 3. Histórico de redações
-  app.get("/api/redacao/historico", (req, res) => {
-    res.json({ redacoes: serverEssayHistory.slice(0, 20) });
+  // 3. Histórico de redações (somente do usuário autenticado)
+  app.get("/api/redacao/historico", requireAuth, (req, res) => {
+    const uid = (req as AuthenticatedRequest).authUser!.uid;
+    res.json({
+      redacoes: serverEssayHistory.filter((item) => item.usuario_id === uid).slice(0, 20),
+    });
   });
 
-  app.post("/api/gemini/analyze-essay", async (req, res) => {
+  app.post("/api/gemini/analyze-essay", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { vestibular, theme, essay, criteria, proposta_numero } = req.body;
+      const { vestibular, theme, essay, criteria, proposta_numero } = req.body || {};
+      if (!essay || typeof essay !== "string" || essay.length > 20000) {
+        return res.status(400).json({ error: "Texto da redação inválido." });
+      }
       const bancaKey = CorretorRedacaoService.normalizarBancaKey(vestibular || 'enem');
 
       // Se for uma das bancas oficiais do CorrigeBot, usar a rubrica completa
@@ -1441,9 +1466,18 @@ ${essay}`;
     }
   });
 
-  app.post("/api/gemini/analyze-essay-image", async (req, res) => {
+  app.post("/api/gemini/analyze-essay-image", largeUploadJson, requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { vestibular, theme, base64Image, mimeType = "image/jpeg", criteria } = req.body;
+      const { vestibular, theme, base64Image, mimeType = "image/jpeg", criteria } = req.body || {};
+      if (!base64Image || typeof base64Image !== "string") {
+        return res.status(400).json({ error: "Imagem não fornecida." });
+      }
+      const cleanImgB64 = base64Image.includes(",") ? base64Image.split(",")[1] : base64Image;
+      const imgBuf = Buffer.from(cleanImgB64, "base64");
+      const imgCheck = validateImageBuffer(imgBuf, 8 * 1024 * 1024);
+      if (!imgCheck.ok || !imgCheck.mime) {
+        return res.status(400).json({ error: imgCheck.reason || "Imagem inválida." });
+      }
       const prompt = `Você é um corretor de redação experiente e rigoroso do vestibular ${vestibular}.
 Analise a imagem da redação abaixo com base no tema: "${theme}".
 
@@ -1481,7 +1515,7 @@ Retorne um JSON seguindo este esquema:
       const response = await generateWithFallback({
         contents: [
           { text: prompt },
-          { inlineData: { data: base64Image, mimeType: mimeType } }
+          { inlineData: { data: cleanImgB64, mimeType: imgCheck.mime } }
         ],
         config: {
           responseMimeType: "application/json",
@@ -1519,14 +1553,13 @@ Retorne um JSON seguindo este esquema:
     }
   });
 
-  app.post("/api/gemini/recommendation", async (req, res) => {
-    const { performanceData, vestibular } = req.body;
+  app.post("/api/gemini/recommendation", requireAuth, async (req, res) => {
     res.json({ plan: "Estude Matemática e Física." });
   });
 
-  app.post("/api/gemini/study-tip", async (req, res) => {
+  app.post("/api/gemini/study-tip", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { vestibular = "ENEM" } = req.body;
+      const vestibular = String(req.body?.vestibular || "ENEM").slice(0, 40);
       const prompt = `Você é um mentor especialista em aprovação nos principais vestibulares do Brasil (ENEM, FUVEST, UNICAMP, UNESP, UERJ, ITA, FGV, etc.).
 Gere uma "Dica de Estudo do Dia" altamente estratégica, prática e motivadora focada nas especificidades do vestibular: ${vestibular}.
 
@@ -1585,11 +1618,26 @@ Retorne exclusivamente um JSON com este formato:
   // ============================================================
   // TRANSCRIÇÃO DE ÁUDIO (MICROFONE) COM MODELO gemini-3.5-transcribe
   // ============================================================
-  app.post("/api/gemini/transcribe", async (req, res) => {
+  app.post("/api/gemini/transcribe", largeUploadJson, requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const { audioData, mimeType = "audio/webm", prompt } = req.body;
-      if (!audioData) {
-        return res.status(400).json({ error: "Dados de áudio não fornecidos" });
+      const { audioData, mimeType = "audio/webm", prompt } = req.body || {};
+      if (!audioData || typeof audioData !== "string" || audioData.length > 10_000_000) {
+        return res.status(400).json({ error: "Dados de áudio inválidos ou ausentes" });
+      }
+
+      const ALLOWED_AUDIO_MIMES = new Set([
+        "audio/webm",
+        "audio/ogg",
+        "audio/mp3",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/wav",
+        "audio/aac",
+        "audio/flac",
+      ]);
+      const rawAudioMime = String(mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+      if (!ALLOWED_AUDIO_MIMES.has(rawAudioMime)) {
+        return res.status(400).json({ error: "Formato de áudio não suportado." });
       }
 
       // Remover prefixo data:audio/...;base64, se presente
@@ -1597,7 +1645,7 @@ Retorne exclusivamente um JSON com este formato:
 
       const audioPart = {
         inlineData: {
-          mimeType: mimeType || "audio/webm",
+          mimeType: rawAudioMime,
           data: cleanBase64,
         },
       };
@@ -1625,116 +1673,336 @@ Retorne exclusivamente um JSON com este formato:
     }
   });
 
-    // ========== ROTAS DE AUTENTICAÇÃO E VIP (LOGIN SEGURO) ==========
-  app.post("/api/auth/login", (req, res) => {
-    const { email, senha, lembrar } = req.body || {};
+  // ========== CONFIGURAÇÃO PÚBLICA DE SEGURANÇA (TURNSTILE) ==========
+  app.get("/api/security/config", (_req, res) => {
+    res.json(getTurnstileConfig());
+  });
+
+  // ========== ROTAS DE AUTENTICAÇÃO, SESSÃO, 2FA E VIP ==========
+  app.post("/api/auth/register", authRateLimiter, async (req, res) => {
+    const { email, senha, nome, lembrar, turnstileToken } = req.body || {};
+    const ip = getClientIp(req) || "desconhecido";
     if (!email || !senha) {
       return res.status(400).json({ error: "E-mail e senha são obrigatórios." });
     }
+    const cleanEmail = String(email).trim().toLowerCase();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-    if (!emailRegex.test(email)) {
+    if (!emailRegex.test(cleanEmail) || cleanEmail.length > 160) {
+      return res.status(400).json({ error: "E-mail inválido." });
+    }
+    const pwCheck = validatePasswordStrength(String(senha));
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.reason });
+    }
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.ok) {
+      return res.status(403).json({ error: turnstile.reason });
+    }
+
+    const adminReservedEmail = (process.env.ADMIN_EMAIL || "miguelvidotti1@gmail.com").trim().toLowerCase();
+    const credenciais = carregarCredenciais();
+    if (credenciais[cleanEmail] || cleanEmail === adminReservedEmail) {
+      return res.status(409).json({ error: "Não foi possível concluir o cadastro com este e-mail." });
+    }
+
+    const salt = randomBytes(16).toString("hex");
+    const uid = "user_" + randomBytes(8).toString("hex");
+    const username = cleanEmail.split("@")[0];
+    const displayName = String(nome || username).trim().slice(0, 80) || username;
+
+    credenciais[cleanEmail] = {
+      uid,
+      nome: displayName,
+      role: "user",
+      salt,
+      hash: hashPassword(String(senha), salt),
+      criado_em: new Date().toISOString(),
+    };
+    salvarCredenciais(credenciais);
+
+    const { token } = createSessionToken({
+      uid,
+      email: cleanEmail,
+      role: "user",
+      lembrar: Boolean(lembrar),
+    });
+
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+    res.cookie(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+      maxAge: lembrar ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000,
+    } as any);
+
+    logSecurityEvent({
+      level: "info",
+      event: "auth_register_success",
+      actor: maskEmail(cleanEmail),
+      ip,
+      path: req.path,
+      method: req.method,
+      status: 201,
+    });
+
+    return res.status(201).json({
+      success: true,
+      token,
+      user: { uid, email: cleanEmail, displayName, role: "user", lembrar: Boolean(lembrar) },
+    });
+  });
+
+  app.post("/api/auth/login", authRateLimiter, async (req, res) => {
+    const { email, senha, lembrar, turnstileToken } = req.body || {};
+    const ip = getClientIp(req) || "desconhecido";
+    if (!email || !senha) {
+      return res.status(400).json({ error: "E-mail e senha são obrigatórios." });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!emailRegex.test(cleanEmail)) {
       return res.status(400).json({ error: "E-mail inválido." });
     }
     if (typeof senha !== "string" || senha.length < 6) {
-      return res.status(400).json({ error: "A senha deve ter pelo menos 6 caracteres." });
+      return res.status(401).json({ error: "E-mail ou senha incorretos." });
     }
-    if (!limiteLoginIp(req.ip || "desconhecido")) {
+    if (!limiteLoginIp(ip)) {
       return res.status(429).json({ error: "Muitas tentativas. Aguarde alguns minutos." });
     }
 
-    // Rate limit por e-mail (proteção contra força bruta)
-    const chaveTent = String(email).toLowerCase();
-    const registro = tentativasLogin.get(chaveTent);
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.ok) {
+      return res.status(403).json({ error: turnstile.reason });
+    }
+
+    const registro = tentativasLogin.get(cleanEmail);
     if (registro && Date.now() < registro.until) {
       const segundos = Math.ceil((registro.until - Date.now()) / 1000);
       return res.status(429).json({ error: `Muitas tentativas. Tente novamente em ${segundos}s.` });
     }
 
     const credenciais = carregarCredenciais();
-    const existente = credenciais[chaveTent];
+    const existente = credenciais[cleanEmail];
+    const ok = Boolean(existente && verifyPassword(senha, existente.salt, existente.hash));
 
-    if (existente) {
-      // Conta já existe: a senha PRECISA conferir (comparação em tempo constante)
-      const tentativa = Buffer.from(hashSenha(senha, existente.salt), "hex");
-      const correta = Buffer.from(existente.hash, "hex");
-      const ok = tentativa.length === correta.length && timingSafeEqual(tentativa, correta);
-      if (!ok) {
-        const count = (registro?.count || 0) + 1;
-        if (count >= MAX_TENTATIVAS) {
-          tentativasLogin.set(chaveTent, { count: 0, until: Date.now() + BLOQUEIO_MS });
-        } else {
-          tentativasLogin.set(chaveTent, { count, until: 0 });
-        }
-        return res.status(401).json({ error: "E-mail ou senha incorretos." });
+    if (!ok) {
+      const count = (registro?.count || 0) + 1;
+      if (count >= MAX_TENTATIVAS) {
+        tentativasLogin.set(cleanEmail, { count: 0, until: Date.now() + BLOQUEIO_MS });
+      } else {
+        tentativasLogin.set(cleanEmail, { count, until: 0 });
       }
-    } else {
-      // Primeiro login com este e-mail: cria a conta com a senha informada
-      const salt = randomBytes(16).toString("hex");
-      credenciais[chaveTent] = { salt, hash: hashSenha(senha, salt), criado_em: new Date().toISOString() };
+      logSecurityEvent({
+        level: "warn",
+        event: "auth_login_failed",
+        actor: maskEmail(cleanEmail),
+        ip,
+        path: req.path,
+        method: req.method,
+        status: 401,
+      });
+      return res.status(401).json({ error: "E-mail ou senha incorretos." });
+    }
+
+    tentativasLogin.delete(cleanEmail);
+
+    const uid = existente.uid || "user_" + randomBytes(8).toString("hex");
+    if (!existente.uid) {
+      existente.uid = uid;
       salvarCredenciais(credenciais);
     }
 
-    tentativasLogin.delete(chaveTent);
+    const role = existente.role === "admin" ? "admin" : "user";
+    const username = cleanEmail.split("@")[0];
+    const displayName = existente.nome || username.charAt(0).toUpperCase() + username.slice(1);
 
-    const username = email.split("@")[0];
-    const displayName = username.charAt(0).toUpperCase() + username.slice(1);
-    const payload = Buffer.from(`${email}:${Date.now()}`).toString("base64");
-    const assinatura = createHmac("sha256", AUTH_SECRET).update(payload).digest("hex");
-    const token = "auth_vesthub_" + payload + "." + assinatura;
+    const { token } = createSessionToken({
+      uid,
+      email: cleanEmail,
+      role,
+      lembrar: Boolean(lembrar),
+    });
+
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+    res.cookie(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+      maxAge: lembrar ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000,
+    } as any);
+
+    logSecurityEvent({
+      level: "info",
+      event: "auth_login_success",
+      actor: maskEmail(cleanEmail),
+      ip,
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+
     return res.json({
       success: true,
       token,
-      user: {
-        uid: "user_" + Math.random().toString(36).substring(2, 10),
-        email,
-        displayName,
-        lembrar: Boolean(lembrar),
-      },
+      user: { uid, email: cleanEmail, displayName, role, lembrar: Boolean(lembrar) },
     });
   });
 
-  app.post("/api/vip/resgatar", (req, res) => {
-    const chave = (req.body?.chave || "").trim().toUpperCase();
-    if (!chave) {
-      return res.status(400).json({ success: false, mensagem: "Digite a chave de acesso." });
+  app.post("/api/auth/forgot-password", authRateLimiter, async (req, res) => {
+    const { email, turnstileToken } = req.body || {};
+    const ip = getClientIp(req) || "desconhecido";
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.ok) {
+      return res.status(403).json({ error: turnstile.reason });
     }
-    const regexChave = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+    logSecurityEvent({
+      level: "info",
+      event: "auth_password_reset_requested",
+      actor: typeof email === "string" ? maskEmail(email) : "unknown",
+      ip,
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+    // Resposta uniforme para nunca vazar se o e-mail existe ou não
+    return res.json({
+      success: true,
+      message: "Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação de senha.",
+    });
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    const authHeader = req.headers.authorization;
+    const cookieToken = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const payload = verifySessionToken(authHeader || cookieToken);
+    if (payload?.jti) {
+      revokeTokenJti(payload.jti, payload.exp);
+    }
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+    } as any);
+    return res.json({ success: true });
+  });
+
+  app.post("/api/auth/logout-all", requireAuth, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    revokeAllUserSessions(authUser.uid, authUser.email);
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+    } as any);
+    logSecurityEvent({
+      level: "info",
+      event: "auth_logout_all_devices",
+      actor: authUser.email || authUser.uid,
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+    return res.json({ success: true, mensagem: "Todas as sessões foram encerradas." });
+  });
+
+  app.post("/api/auth/admin/2fa/verify", requireAuth, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    if (authUser.role !== "admin") {
+      return res.status(403).json({ erro: "Acesso restrito a administradores." });
+    }
+    const totpSecret = (process.env.ADMIN_2FA_SECRET || "").trim();
+    if (!totpSecret) {
+      return res.json({ verified: true, twoFactorConfigured: false });
+    }
+    const code = String(req.body?.code || "");
+    if (!verifyTotpCode(totpSecret, code)) {
+      logSecurityEvent({
+        level: "warn",
+        event: "admin_2fa_verify_failed",
+        actor: authUser.email || authUser.uid,
+        ip: getClientIp(req),
+        path: req.path,
+        method: req.method,
+        status: 401,
+      });
+      return res.status(401).json({ verified: false, erro: "Código 2FA inválido." });
+    }
+    return res.json({ verified: true, twoFactorConfigured: true });
+  });
+
+  app.post("/api/vip/resgatar", requireAuth, authRateLimiter, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const rawKey = req.body?.chave ?? req.body?.codigo ?? "";
+    const chave = String(rawKey).trim().toUpperCase();
+    if (!chave) {
+      return res.status(400).json({ success: false, erro: "Digite a chave de acesso.", mensagem: "Digite a chave de acesso." });
+    }
+    const regexChave = /^[A-Z0-9-]{6,32}$/;
     if (!regexChave.test(chave)) {
       return res.status(400).json({
         success: false,
-        mensagem: "Formato inválido. Use o padrão: XXXX-XXXX-XXXX",
+        erro: "Formato de chave VIP inválido.",
+        mensagem: "Formato de chave VIP inválido.",
       });
     }
-    // A chave só vale se estiver na lista configurada (env VIP_KEYS ou data/vip_keys.json)
-    if (!carregarChavesVIP().includes(chave)) {
-      return res.status(400).json({ success: false, mensagem: "Chave inválida ou expirada." });
+    const chavesValidas = carregarChavesVIP();
+    const valida = chavesValidas.some((k) => timingSafeEqualStr(k, chave));
+    if (!valida) {
+      logSecurityEvent({
+        level: "warn",
+        event: "vip_key_invalid",
+        actor: authUser.email || authUser.uid,
+        ip: getClientIp(req),
+        path: req.path,
+        method: req.method,
+        status: 400,
+      });
+      return res.status(400).json({
+        success: false,
+        erro: "Chave inválida ou expirada.",
+        mensagem: "Chave inválida ou expirada.",
+      });
     }
+
+    const redemption = recordActivatedSubscription({
+      paymentId: `vip_${chave}_${authUser.uid}`,
+      uid: authUser.uid,
+      email: authUser.email,
+      planId: "vip_pro",
+      provider: "vip",
+    });
+
+    if (redemption.alreadyActivated) {
+      return res.status(409).json({
+        success: false,
+        erro: "Esta chave VIP já foi resgatada nesta conta.",
+        mensagem: "Esta chave VIP já foi resgatada nesta conta.",
+      });
+    }
+
+    logSecurityEvent({
+      level: "info",
+      event: "vip_key_redeemed",
+      actor: authUser.email || authUser.uid,
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+
     return res.json({
       success: true,
       mensagem: "Chave VIP resgatada com sucesso! Acesso Pro ativado.",
       nivel: "vip_pro",
     });
   });
-
-  // ========== ROTAS DE ONBOARDING E PERFIL ==========
-   function extractUsuarioId(req: express.Request): string {
-    // Com Bearer: só aceita token com assinatura válida — não é mais possível forjar
-    if (req.headers.authorization) {
-      const email = verificarToken(req.headers.authorization);
-      return email || "usuario_padrao";
-    }
-    // Sem Bearer: caminhos legados mantidos por compatibilidade
-    if (req.headers["x-usuario-id"]) {
-      return String(req.headers["x-usuario-id"]);
-    }
-    if (req.cookies && req.cookies.usuario_id) {
-      return String(req.cookies.usuario_id);
-    }
-    if (req.query?.usuario_id) {
-      return String(req.query.usuario_id);
-    }
-    return "usuario_padrao";
-  }
 
   // 1. Obter perguntas estruturadas do questionário
   const handleGetPerguntas = (_req: express.Request, res: express.Response) => {
@@ -1746,12 +2014,12 @@ Retorne exclusivamente um JSON com este formato:
   // 2. Salvar respostas do onboarding e calcular resumo
   const handlePostOnboarding = (req: express.Request, res: express.Response) => {
     try {
+      const authUser = (req as AuthenticatedRequest).authUser!;
       const respostas = req.body?.respostas || req.body || {};
-      const uid = String(req.body?.usuario_id || extractUsuarioId(req));
-      const email = req.body?.email || (uid.includes("@") ? uid : undefined);
-      const nome = req.body?.nome;
+      const uid = authUser.uid;
+      const email = authUser.email || undefined;
+      const nome = typeof req.body?.nome === "string" ? req.body.nome.slice(0, 80) : undefined;
 
-      // Validação de campos obrigatórios
       const requiredFields = ["etapa", "vestibulares", "prazo", "piores_materias", "autoavaliacao", "horas_semana", "horas_fds"];
       const missing = requiredFields.filter((field) => {
         const val = respostas[field];
@@ -1771,26 +2039,30 @@ Retorne exclusivamente um JSON com este formato:
       return res.json(result);
     } catch (err: any) {
       console.error("[Onboarding API] Erro ao salvar respostas:", err);
-      return res.status(500).json({ sucesso: false, erro: err?.message || "Erro interno ao salvar onboarding." });
+      return res.status(500).json({ sucesso: false, erro: "Erro interno ao salvar onboarding." });
     }
   };
-  app.post("/api/auth/onboarding", handlePostOnboarding);
-  app.post("/api/onboarding", handlePostOnboarding);
+  app.post("/api/auth/onboarding", requireAuth, handlePostOnboarding);
+  app.post("/api/onboarding", requireAuth, handlePostOnboarding);
 
   // 3. Obter perfil e status de onboarding do usuário logado
-  app.get("/api/auth/me", (req, res) => {
-    const uid = extractUsuarioId(req);
-    const user = onboardingStore.getOrCreateUser(uid);
+  app.get("/api/auth/me", requireAuth, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const user = onboardingStore.getOrCreateUser(authUser.uid, authUser.email);
     let parsedPerfil = null;
     if (user.perfil_json) {
       try {
         parsedPerfil = JSON.parse(user.perfil_json);
-      } catch (e) {}
+      } catch {}
     }
+    const subscription = getVerifiedSubscription(authUser.uid, authUser.email);
     return res.json({
       uid: user.uid,
       nome: user.nome,
       email: user.email,
+      role: authUser.role,
+      hasActiveSubscription: authUser.hasActiveSubscription,
+      subscription,
       onboarding_completo: user.onboarding_completo,
       perfil: parsedPerfil,
       piores_materias: user.piores_materias,
@@ -1799,9 +2071,9 @@ Retorne exclusivamente um JSON com este formato:
     });
   });
 
-  // 4. Relatório administrativo do usuário
-  app.get("/api/admin/usuario/:uid/relatorio", (req, res) => {
-    const uid = req.params.uid;
+  // 4. Relatório administrativo do usuário (restrito a administradores)
+  app.get("/api/admin/usuario/:uid/relatorio", requireAdmin, (req, res) => {
+    const uid = String(req.params.uid || "");
     const user = onboardingStore.obterUsuario(uid);
     if (!user) {
       return res.status(404).json({ erro: "Usuário não encontrado." });
@@ -1810,7 +2082,7 @@ Retorne exclusivamente um JSON com este formato:
     if (user.perfil_json) {
       try {
         parsedRelatorio = JSON.parse(user.perfil_json);
-      } catch (e) {}
+      } catch {}
     }
     return res.json({
       uid: user.uid,
@@ -1828,38 +2100,28 @@ Retorne exclusivamente um JSON com este formato:
   // ========== ROTAS DE BOLETIM ESCOLAR E CALIBRAÇÃO DE NOTAS ==========
 
   // 1. Extração de notas a partir da foto do boletim com IA
-  app.post("/api/onboarding/notas/foto", upload.single("boletim"), async (req, res) => {
+  app.post("/api/onboarding/notas/foto", largeUploadJson, requireAuth, aiRateLimiter, upload.single("boletim"), async (req, res) => {
     try {
       let fileBuffer: Buffer | null = null;
-      let mimetype = "image/jpeg";
 
       if (req.file) {
-        const ext = (req.file.originalname.split(".").pop() || "").toLowerCase();
-        if (!ALLOWED_FOTO.has(ext)) {
-          return res.status(400).json({ erro: "Formato inválido. Use PNG, JPG ou WEBP" });
-        }
         fileBuffer = req.file.buffer;
-        mimetype = req.file.mimetype;
       } else if (req.body?.foto || req.body?.boletim) {
         const raw = String(req.body.foto || req.body.boletim);
         const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-        if (match) {
-          mimetype = match[1];
-          fileBuffer = Buffer.from(match[2], "base64");
-        } else {
-          fileBuffer = Buffer.from(raw, "base64");
-        }
+        fileBuffer = match ? Buffer.from(match[2], "base64") : Buffer.from(raw, "base64");
       }
 
       if (!fileBuffer || fileBuffer.length === 0) {
         return res.status(400).json({ erro: "Envie a foto do boletim" });
       }
 
-      if (fileBuffer.length > 8 * 1024 * 1024) {
-        return res.status(400).json({ erro: "Imagem muito grande (máx. 8 MB)" });
+      const imgCheck = validateImageBuffer(fileBuffer, 8 * 1024 * 1024);
+      if (!imgCheck.ok || !imgCheck.mime) {
+        return res.status(400).json({ erro: imgCheck.reason || "Formato inválido. Use PNG, JPG ou WEBP" });
       }
 
-      const resultado = await ServicoBoletim.extrairDaFoto(fileBuffer, mimetype, ai);
+      const resultado = await ServicoBoletim.extrairDaFoto(fileBuffer, imgCheck.mime, ai);
       if (resultado.erro) {
         return res.status(422).json(resultado);
       }
@@ -1876,7 +2138,7 @@ Retorne exclusivamente um JSON com este formato:
               nome: MATERIAS[chave],
               nota: ServicoAnaliseNotas.normalizar(nota)
             });
-          } catch (e) {}
+          } catch {}
         } else {
           nao.push(nome);
         }
@@ -1894,8 +2156,9 @@ Retorne exclusivamente um JSON com este formato:
   });
 
   // 2. Salvar notas confirmadas (da foto ou digitadas) e calcular análise
-  app.post("/api/onboarding/notas", (req, res) => {
+  app.post("/api/onboarding/notas", requireAuth, (req, res) => {
     try {
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const d = req.body || {};
       const origem = d.origem === "foto" ? "foto" : "manual";
       let me: number | null = null;
@@ -1909,14 +2172,13 @@ Retorne exclusivamente um JSON com este formato:
         try {
           const val = ServicoAnaliseNotas.normalizar(v);
           if (val >= 0) notas[k] = val;
-        } catch (e) {}
+        } catch {}
       }
 
       if (Object.keys(notas).length < 3) {
         return res.status(400).json({ erro: "Informe notas de pelo menos 3 matérias (escala 0–10)" });
       }
 
-      const uid = String(d.usuario_id || extractUsuarioId(req));
       const usuario = onboardingStore.obterUsuario(uid);
       const analise = ServicoAnaliseNotas.analisar(notas, me, usuario);
 
@@ -1926,15 +2188,14 @@ Retorne exclusivamente um JSON com este formato:
 
       boletimStore.salvarBoletim(uid, origem, me, notas, analise);
       return res.json({ sucesso: true, analise });
-    } catch (err: any) {
-      console.error("[Salvar Notas] Erro:", err);
-      return res.status(500).json({ erro: err?.message || "Erro ao salvar notas do boletim." });
+    } catch {
+      return res.status(500).json({ erro: "Erro ao salvar notas do boletim." });
     }
   });
 
   // 3. Ver última análise do boletim do usuário
-  app.get("/api/onboarding/notas/analise", (req, res) => {
-    const uid = extractUsuarioId(req);
+  app.get("/api/onboarding/notas/analise", requireAuth, (req, res) => {
+    const uid = (req as AuthenticatedRequest).authUser!.uid;
     const b = boletimStore.obterUltimoBoletim(uid);
     if (!b) {
       return res.json({ existe: false });
@@ -1942,7 +2203,7 @@ Retorne exclusivamente um JSON com este formato:
     let parsedAnalise = null;
     try {
       parsedAnalise = JSON.parse(b.analise_json);
-    } catch (e) {}
+    } catch {}
     return res.json({
       existe: true,
       origem: b.origem,
@@ -1952,8 +2213,7 @@ Retorne exclusivamente um JSON com este formato:
     });
   });
 
-  // 4. Plano calibrado por questionário + notas do boletim
-    // ========== CRONOGRAMA PERSONALIZADO PELO USUÁRIO ==========
+  // ========== CRONOGRAMA PERSONALIZADO PELO USUÁRIO ==========
   const CRONOGRAMA_PATH = path.join(process.cwd(), "data", "cronogramas.json");
   function carregarCronogramas(): Record<string, any> {
     try {
@@ -1971,33 +2231,26 @@ Retorne exclusivamente um JSON com este formato:
     }
   }
 
-  // Carrega o cronograma do usuário (as alterações dele têm prioridade sobre a IA)
-  app.get("/api/cronograma", (req, res) => {
+  app.get("/api/cronograma", requireAuth, (req, res) => {
     try {
-      const uid = String(req.query?.usuario_id || extractUsuarioId(req) || "usuario_padrao");
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const todos = carregarCronogramas();
       if (todos[uid]) {
         return res.json({ existe: true, cronograma: todos[uid] });
       }
-      if (todos["usuario_padrao"]) {
-        return res.json({ existe: true, cronograma: todos["usuario_padrao"] });
-      }
       return res.json({ existe: false, cronograma: null });
-    } catch (err: any) {
-      console.error("[Cronograma] Erro ao carregar:", err);
+    } catch {
       return res.status(500).json({ erro: "Erro ao carregar cronograma." });
     }
   });
 
-  // Salva o cronograma editado pelo usuário
-  app.post("/api/cronograma", (req, res) => {
+  app.post("/api/cronograma", requireAuth, (req, res) => {
     try {
-      const uid = String(req.body?.usuario_id || extractUsuarioId(req) || "usuario_padrao");
+      const uid = (req as AuthenticatedRequest).authUser!.uid;
       const lista = req.body?.cronograma;
       if (!Array.isArray(lista) || lista.length === 0 || lista.length > 52) {
         return res.status(400).json({ erro: "Cronograma inválido (1 a 52 semanas)." });
       }
-      // Saneamento: só campos conhecidos, textos limitados
       const semanas = lista.slice(0, 52).map((sem: any, indice: number) => ({
         week: Number(sem?.week) || indice + 1,
         topic: String(sem?.topic || "").slice(0, 200),
@@ -2008,23 +2261,23 @@ Retorne exclusivamente um JSON com este formato:
       todos[uid] = { semanas, atualizado_em: new Date().toISOString() };
       salvarCronogramas(todos);
       return res.json({ sucesso: true, mensagem: "Cronograma salvo com sucesso!" });
-    } catch (err: any) {
-      console.error("[Cronograma] Erro ao salvar:", err);
+    } catch {
       return res.status(500).json({ erro: "Erro ao salvar cronograma." });
     }
   });
 
-  // Regenera uma única semana com IA (mantém o resto que o usuário editou)
-  app.post("/api/cronograma/regenerar-semana", async (req, res) => {
+  app.post("/api/cronograma/regenerar-semana", requireAuth, aiRateLimiter, async (req, res) => {
     try {
       const { week, weakSubjects = [], upcomingExams = [] } = req.body || {};
-      if (!week || Number(week) < 1) {
+      if (!week || Number(week) < 1 || Number(week) > 52) {
         return res.status(400).json({ erro: "Número da semana inválido." });
       }
+      const safeWeak = (Array.isArray(weakSubjects) ? weakSubjects : []).slice(0, 10).map((s: any) => String(s).slice(0, 60));
+      const safeExams = (Array.isArray(upcomingExams) ? upcomingExams : []).slice(0, 10).map((s: any) => String(s).slice(0, 60));
       const prompt = `Você é um mentor de estudos especialista em vestibulares.
-Gere o conteúdo de UMA única semana (semana ${week}) de um plano de estudos.
-Pontos fracos do aluno: ${weakSubjects.join(", ") || "não especificados"}
-Próximos exames: ${upcomingExams.join(", ") || "não especificados"}
+Gere o conteúdo de UMA única semana (semana ${Number(week)}) de um plano de estudos.
+Pontos fracos do aluno: ${safeWeak.join(", ") || "não especificados"}
+Próximos exames: ${safeExams.join(", ") || "não especificados"}
 Retorne APENAS um objeto JSON no formato:
 { "week": ${Number(week)}, "topic": "tópico principal da semana", "focus": "foco principal da semana", "estimatedHours": number }`;
       const response = await generateWithFallback({
@@ -2046,10 +2299,205 @@ Retorne APENAS um objeto JSON no formato:
       const text = response.text;
       if (!text) return res.status(500).json({ erro: "Sem resposta do modelo" });
       return res.json(JSON.parse(text));
-    } catch (err: any) {
-      console.error("[Cronograma] Erro ao regenerar semana:", err);
-      return res.status(500).json({ erro: err?.message || "Erro ao regenerar semana." });
+    } catch {
+      return res.status(500).json({ erro: "Erro ao regenerar semana." });
     }
+  });
+
+  // ========== PRIVACIDADE E LGPD (EXPORTAÇÃO E EXCLUSÃO DE CONTA) ==========
+  app.get("/api/privacy/export", requireAuth, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const uid = authUser.uid;
+
+    const perfil = onboardingStore.obterUsuario(uid);
+    const boletins = boletimStore.listarBoletinsUsuario(uid);
+    const conversas = chatStore.exportarUsuario(uid);
+    const simulados = carregarSimulados()[uid] || [];
+    const cronograma = carregarCronogramas()[uid] || null;
+    let treino: unknown = null;
+    try {
+      const treinoPath = path.join(DATA_DIR, "treino_usuario.json");
+      if (fs.existsSync(treinoPath)) {
+        const allTreino = JSON.parse(fs.readFileSync(treinoPath, "utf-8"));
+        treino = allTreino?.[uid] || null;
+      }
+    } catch {}
+
+    logSecurityEvent({
+      level: "info",
+      event: "lgpd_data_exported",
+      actor: authUser.email || uid,
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+
+    res.setHeader("Content-Disposition", `attachment; filename="gabarita-dados-${uid.slice(0, 12)}.json"`);
+    return res.json({
+      exportado_em: new Date().toISOString(),
+      controlador: "Gabarita Vestibulares",
+      usuario: { uid, email: authUser.email, role: authUser.role },
+      perfil,
+      boletins,
+      conversas,
+      simulados,
+      cronograma,
+      treino,
+    });
+  });
+
+  app.delete("/api/privacy/account", requireAuth, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const uid = authUser.uid;
+    const email = authUser.email;
+
+    onboardingStore.removerUsuario(uid, email);
+    boletimStore.removerUsuario(uid);
+    chatStore.excluirUsuario(uid);
+    deleteVerifiedSubscription(uid, email);
+
+    const simulados = carregarSimulados();
+    if (simulados[uid]) {
+      delete simulados[uid];
+      salvarSimulados(simulados);
+    }
+
+    const cronogramas = carregarCronogramas();
+    if (cronogramas[uid]) {
+      delete cronogramas[uid];
+      salvarCronogramas(cronogramas);
+    }
+
+    try {
+      const treinoPath = path.join(DATA_DIR, "treino_usuario.json");
+      if (fs.existsSync(treinoPath)) {
+        const allTreino = JSON.parse(fs.readFileSync(treinoPath, "utf-8"));
+        if (allTreino && allTreino[uid]) {
+          delete allTreino[uid];
+          fs.writeFileSync(treinoPath, JSON.stringify(allTreino, null, 2), "utf-8");
+        }
+      }
+    } catch {}
+
+    if (email) {
+      const credenciais = carregarCredenciais();
+      if (credenciais[email]) {
+        delete credenciais[email];
+        salvarCredenciais(credenciais);
+      }
+    }
+
+    revokeAllUserSessions(uid, email);
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+    } as any);
+
+    logSecurityEvent({
+      level: "info",
+      event: "lgpd_account_deleted",
+      actor: email || uid,
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+    });
+
+    return res.json({
+      sucesso: true,
+      mensagem: "Seus dados pessoais armazenados no servidor foram excluídos conforme a LGPD.",
+    });
+  });
+
+  // ===== CONSOLIDADO PARA O DASHBOARD E LOGS DE AUDITORIA (ADMIN ONLY) =====
+  const PRECO_MENSAL = 29.9;
+
+  app.get("/api/admin/audit-logs", requireAdmin, (req, res) => {
+    const limit = Number(req.query.limit) || 100;
+    return res.json({ logs: getRecentAuditLogs(limit) });
+  });
+
+  app.get("/api/admin/metrics", requireAdmin, (_req, res) => {
+    const dados = lerMetricas();
+
+    let assinantes = 0;
+    try {
+      const raw = JSON.parse(
+        fs.readFileSync(path.join(process.cwd(), "data", "subscriptions.json"), "utf-8")
+      );
+      const subs: any[] = Array.isArray(raw) ? raw : Object.values(raw || {});
+      assinantes = subs.filter((s) => s?.status === "approved").length;
+    } catch {}
+
+    const duracoes = dados.sessoes
+      .map((s) => s.ultimaAcao - s.primeiraAcao)
+      .filter((d) => d > 0);
+    const tempoMedioMs = duracoes.length
+      ? duracoes.reduce((a, b) => a + b, 0) / duracoes.length
+      : 0;
+
+    const contagemPaginas: Record<string, number> = {};
+    for (const p of dados.paginas) contagemPaginas[p.pagina] = (contagemPaginas[p.pagina] || 0) + 1;
+    const ranking = Object.entries(contagemPaginas).sort((a, b) => b[1] - a[1]);
+
+    const notas = dados.pesquisas;
+    const media = notas.length ? notas.reduce((a, p) => a + p.nota, 0) / notas.length : null;
+
+    const porFuncionalidade: Record<string, number[]> = {};
+    for (const p of notas) {
+      porFuncionalidade[p.funcionalidade] = porFuncionalidade[p.funcionalidade] || [];
+      porFuncionalidade[p.funcionalidade].push(p.nota);
+    }
+    const mediasFunc = Object.entries(porFuncionalidade)
+      .filter(([, arr]) => arr.length >= 3)
+      .map(([f, arr]) => ({
+        funcionalidade: f,
+        media: Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)),
+        respostas: arr.length,
+      }))
+      .sort((a, b) => b.media - a.media);
+
+    const promotores = notas.filter((p) => p.nota >= 9).length;
+    const detratores = notas.filter((p) => p.nota <= 6).length;
+    const nps = notas.length
+      ? Math.round(((promotores - detratores) / notas.length) * 100)
+      : null;
+
+    const agora = Date.now();
+    const usuariosOnline = dados.sessoes.filter(
+      (s) => agora - s.ultimaAcao < 5 * 60 * 1000
+    ).length;
+
+    res.json({
+      usuariosOnline,
+      assinantes,
+      receitaTotal: Number((assinantes * PRECO_MENSAL).toFixed(2)),
+      tempoMedioSessaoMin: Number((tempoMedioMs / 60000).toFixed(1)),
+      paginasMaisAcessadas: ranking.slice(0, 10),
+      paginasMenosAcessadas: ranking.slice(-5).reverse(),
+      avaliacaoMedia: media ? Number(media.toFixed(1)) : null,
+      distribuicaoNotas: Array.from({ length: 11 }, (_, i) => ({
+        nota: i,
+        quantidade: notas.filter((p) => p.nota === i).length,
+      })),
+      maisGostadas: mediasFunc.slice(0, 5),
+      menosGostadas: [...mediasFunc].reverse().slice(0, 5),
+      nps,
+      depoimentos: notas
+        .filter((p) => p.recomendacao)
+        .slice(-20)
+        .reverse()
+        .map((p) => ({ usuario: p.usuario.split("@")[0], nota: p.nota, texto: p.recomendacao })),
+    });
+  });
+
+  // ===== FIM DAS MÉTRICAS =====
+  app.use("/api", (_req, res) => {
+    return res.status(404).json({ erro: "Endpoint da API não encontrado." });
   });
 
   // Vite middleware for development

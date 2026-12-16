@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Upload, Sparkles, Loader2, Plus, Trash2, AlertCircle, PenLine, Tag } from 'lucide-react';
 import { Flashcard } from '../data/flashcardsData';
+import { authFetch } from '../utils/authFetch';
 
 export interface CreatedFlashcardsPayload {
   title: string;
@@ -141,7 +142,7 @@ export const FlashcardCreatorModal: React.FC<FlashcardCreatorModalProps> = ({ is
     if (file) formData.append('file', file);
 
     try {
-      const response = await fetch('/api/flashcards/generate', {
+      const response = await authFetch('/api/flashcards/generate', {
         method: 'POST',
         body: formData,
       });

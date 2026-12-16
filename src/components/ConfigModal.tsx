@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Check } from 'lucide-react';
+import { X, Check, ShieldCheck } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 
 interface ConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
   onToast: (type: 'success' | 'error', message: string) => void;
+  onOpenPrivacy?: () => void;
 }
 
-export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToast }) => {
+export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToast, onOpenPrivacy }) => {
   const { theme, toggleTheme } = useTheme();
   const [notifications, setNotifications] = useState(true);
   const [completionSound, setCompletionSound] = useState(true);
@@ -103,7 +104,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
               </div>
 
               {/* Som ao concluir simulado */}
-              <div className="flex items-center justify-between py-3.5">
+              <div className="flex items-center justify-between py-3.5 border-b border-[var(--border-light)]">
                 <div>
                   <div className="text-sm font-semibold text-[var(--text-main)]">
                     Som ao concluir simulado
@@ -125,6 +126,31 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
                   />
                 </div>
               </div>
+
+              {/* Privacidade e LGPD */}
+              {onOpenPrivacy && (
+                <div className="flex items-center justify-between py-3.5">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-main)]">
+                      Privacidade, Dados e LGPD
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                      Exportar dados, encerrar sessões ou excluir conta
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPrivacy();
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-main)] cursor-pointer hover:border-blue-500 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <ShieldCheck size={14} className="text-blue-400" />
+                    <span>Gerenciar</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Footer */}

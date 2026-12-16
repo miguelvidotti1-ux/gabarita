@@ -264,47 +264,28 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Helper para requisições autenticadas com tokens locais e renovação automática
+  // Helper para requisições autenticadas via cookies HttpOnly de sessão Spotify
   const spotifyFetch = useCallback(async (url: string, options: RequestInit = {}) => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('spotify_access_token') : null;
-    const refresh = typeof window !== 'undefined' ? localStorage.getItem('spotify_refresh_token') : null;
-
     const headers: Record<string, string> = {
       ...(options.headers as Record<string, string> || {}),
     };
-
-    if (token && token !== 'null' && token !== 'undefined') {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    if (refresh && refresh !== 'null' && refresh !== 'undefined') {
-      headers['x-refresh-token'] = refresh;
-    }
-
-    const res = await fetch(url, { ...options, headers });
-
-    // Atualizar token se o servidor renovou
-    const newToken = res.headers.get('x-new-spotify-token');
-    if (newToken && typeof window !== 'undefined') {
-      localStorage.setItem('spotify_access_token', newToken);
-    }
-
-    return res;
+    return fetch(url, {
+      ...options,
+      headers,
+      credentials: options.credentials || 'include',
+    });
   }, []);
 
-  // Verificar status do Spotify no backend
-  const checkSpotifyStatus = useCallback(async (explicitToken?: string, signal?: AbortSignal) => {
+  // Verificar status do Spotify no backend (via cookie HttpOnly)
+  const checkSpotifyStatus = useCallback(async (signal?: AbortSignal) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return;
     }
     try {
-      const token = explicitToken || (typeof window !== 'undefined' ? localStorage.getItem('spotify_access_token') : null);
-      const refresh = typeof window !== 'undefined' ? localStorage.getItem('spotify_refresh_token') : null;
-
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      if (refresh) headers['x-refresh-token'] = refresh;
-
-      const res = await fetchWithRetry('/api/spotify/status', { headers, signal });
+      const res = await fetchWithRetry('/api/spotify/status', {
+        credentials: 'include',
+        signal,
+      });
       if (!res.ok) return;
       const data = await res.json();
       setIsConnected(data.connected || false);
@@ -333,13 +314,10 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
     setSelectedEstiloId(estiloId);
     setIsLoadingEstiloTracks(true);
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('spotify_access_token') : null;
-      const refresh = typeof window !== 'undefined' ? localStorage.getItem('spotify_refresh_token') : null;
-      const headers: Record<string, string> = {};
-      if (token && token !== 'null' && token !== 'undefined') headers['Authorization'] = `Bearer ${token}`;
-      if (refresh && refresh !== 'null' && refresh !== 'undefined') headers['x-refresh-token'] = refresh;
-
-      const res = await fetchWithRetry(`/api/spotify/buscar-por-estilo?estilo=${encodeURIComponent(estiloId)}`, { headers, signal });
+      const res = await fetchWithRetry(`/api/spotify/buscar-por-estilo?estilo=${encodeURIComponent(estiloId)}`, {
+        credentials: 'include',
+        signal,
+      });
       if (res.ok) {
         const data = await res.json();
         setEstiloTracks(data.musicas || []);
@@ -362,7 +340,10 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
     }
     try {
       setIsLoadingEstilos(true);
-      const res = await fetchWithRetry('/api/spotify/estilos', { signal });
+      const res = await fetchWithRetry('/api/spotify/estilos', {
+        credentials: 'include',
+        signal,
+      });
       if (res.ok) {
         const data = await res.json();
         const list: EstiloMusicalItem[] = data.estilos || DEFAULT_ESTILOS_FALLBACK;
@@ -387,48 +368,26 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
   useEffect(() => {
     const controller = new AbortController();
 
-    // 1. Detectar tokens no hash da URL (#access_token=...&refresh_token=...) ou query param
     if (typeof window !== 'undefined') {
-      if (window.location.hash && window.location.hash.includes('access_token=')) {
-        const hash = window.location.hash.startsWith('#') ? window.location.hash.substring(1) : window.location.hash;
-        const hashParams = new URLSearchParams(hash);
-        const token = hashParams.get('access_token');
-        const refresh = hashParams.get('refresh_token');
-        if (token) localStorage.setItem('spotify_access_token', token);
-        if (refresh) localStorage.setItem('spotify_refresh_token', refresh);
-        checkSpotifyStatus(token || undefined, controller.signal);
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('spotify_connected') === 'true') {
+        checkSpotifyStatus(controller.signal);
         onToastRef.current?.('success', 'Spotify conectado com sucesso!');
         window.history.replaceState({}, document.title, window.location.pathname);
+      } else if (urlParams.get('spotify_error')) {
+        const err = urlParams.get('spotify_error');
+        onToastRef.current?.('error', `Erro ao autorizar Spotify: ${err}`);
+        window.history.replaceState({}, document.title, window.location.pathname);
       } else {
-        const urlParams = new URLSearchParams(window.location.search);
-        if (urlParams.get('spotify_connected') === 'true') {
-          checkSpotifyStatus(undefined, controller.signal);
-          onToastRef.current?.('success', 'Spotify conectado com sucesso!');
-          const cleanUrl = window.location.pathname;
-          window.history.replaceState({}, document.title, cleanUrl);
-        } else if (urlParams.get('spotify_error')) {
-          const err = urlParams.get('spotify_error');
-          onToastRef.current?.('error', `Erro ao autorizar Spotify: ${err}`);
-          const cleanUrl = window.location.pathname;
-          window.history.replaceState({}, document.title, cleanUrl);
-        } else {
-          checkSpotifyStatus(undefined, controller.signal);
-        }
+        checkSpotifyStatus(controller.signal);
       }
-    }
-
-    // 2. Listener para mensagens de sucesso de popup OAuth (postMessage)
-    if (typeof window !== 'undefined') {
       (window as any).vestHubToast = onToastRef.current;
     }
 
     const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'SPOTIFY_AUTH_SUCCESS' || event.data?.type === 'spotify_auth_success') {
-        const token = event.data.access_token || event.data.token;
-        const refresh_token = event.data.refresh_token;
-        if (token) localStorage.setItem('spotify_access_token', token);
-        if (refresh_token) localStorage.setItem('spotify_refresh_token', refresh_token);
-        checkSpotifyStatus(token);
+        checkSpotifyStatus();
         onToastRef.current?.('success', 'Spotify conectado com sucesso!');
         setIsConnecting(false);
       } else if (event.data?.type === 'SPOTIFY_AUTH_ERROR' || event.data?.type === 'spotify_auth_error') {
@@ -438,9 +397,8 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
       }
     };
 
-    const handleExternalConnected = (e: any) => {
-      const token = e?.detail?.token;
-      checkSpotifyStatus(token || undefined);
+    const handleExternalConnected = () => {
+      checkSpotifyStatus();
     };
 
     window.addEventListener('message', handleMessage);
@@ -623,10 +581,6 @@ export const SpotifyStudyHub: React.FC<SpotifyStudyHubProps> = ({ onToast, stand
   // Desconectar do Spotify
   const handleDisconnect = async () => {
     try {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('spotify_access_token');
-        localStorage.removeItem('spotify_refresh_token');
-      }
       await spotifyFetch('/api/spotify/logout', { method: 'POST' });
       setIsConnected(false);
       setUserProfile(null);

@@ -7130,46 +7130,6 @@ export const ENEM_ACERVO_TABLE: EnemYearItem[] = [
           "cor": "Rosa"
         },
         {
-          "label": "ENEM 2016 — 1º Dia Gabarito — Caderno 8 Rosa",
-          "shortLabel": "Caderno 8 Rosa — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_08_ROSA.pdf",
-          "tipo": "gabarito",
-          "dia": 1,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 8 Rosa",
-          "cor": "Rosa"
-        },
-        {
-          "label": "ENEM 2016 — 1º Dia Gabarito — Caderno 2 Amarelo",
-          "shortLabel": "Caderno 2 Amarelo — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_1_02_AMARELO_2.pdf",
-          "tipo": "gabarito",
-          "dia": 1,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 2 Amarelo",
-          "cor": "Amarelo"
-        },
-        {
-          "label": "ENEM 2016 — 1º Dia Gabarito — Caderno 3 Branco",
-          "shortLabel": "Caderno 3 Branco — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_1_03_BRANCO_2.pdf",
-          "tipo": "gabarito",
-          "dia": 1,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 3 Branco",
-          "cor": "Branco"
-        },
-        {
-          "label": "ENEM 2016 — 1º Dia Gabarito — Caderno 4 Rosa",
-          "shortLabel": "Caderno 4 Rosa — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_1_04_ROSA_2.pdf",
-          "tipo": "gabarito",
-          "dia": 1,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 4 Rosa",
-          "cor": "Rosa"
-        },
-        {
           "label": "ENEM 2016 — 1º Dia Gabarito (PPL / 2ª Aplicação) — Caderno 9 Branco",
           "shortLabel": "Caderno 9 Branco — Gabarito (2016)",
           "url": "https://download.inep.gov.br/educacao_basica/enem/ppl/2016/gabarito_caderno_branco_9_2016.pdf",
@@ -7370,46 +7330,6 @@ export const ENEM_ACERVO_TABLE: EnemYearItem[] = [
           "label": "ENEM 2016 — 2º Dia Gabarito — Caderno 8 Rosa",
           "shortLabel": "Caderno 8 Rosa — Gabarito (2016)",
           "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_08_ROSA.pdf",
-          "tipo": "gabarito",
-          "dia": 2,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 8 Rosa",
-          "cor": "Rosa"
-        },
-        {
-          "label": "ENEM 2016 — 2º Dia Gabarito — Caderno 5 Amarelo",
-          "shortLabel": "Caderno 5 Amarelo — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_05_AMARELO_2.pdf",
-          "tipo": "gabarito",
-          "dia": 2,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 5 Amarelo",
-          "cor": "Amarelo"
-        },
-        {
-          "label": "ENEM 2016 — 2º Dia Gabarito — Caderno 6 Cinza",
-          "shortLabel": "Caderno 6 Cinza — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_06_CINZA_2.pdf",
-          "tipo": "gabarito",
-          "dia": 2,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 6 Cinza",
-          "cor": "Cinza"
-        },
-        {
-          "label": "ENEM 2016 — 2º Dia Gabarito — Caderno 7 Azul",
-          "shortLabel": "Caderno 7 Azul — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_07_AZUL_2.pdf",
-          "tipo": "gabarito",
-          "dia": 2,
-          "aplicacao": "Regular",
-          "caderno": "Caderno 7 Azul",
-          "cor": "Azul"
-        },
-        {
-          "label": "ENEM 2016 — 2º Dia Gabarito — Caderno 8 Rosa",
-          "shortLabel": "Caderno 8 Rosa — Gabarito (2016)",
-          "url": "https://download.inep.gov.br/educacao_basica/enem/gabaritos/2016/GAB_ENEM_2016_DIA_2_08_ROSA_2.pdf",
           "tipo": "gabarito",
           "dia": 2,
           "aplicacao": "Regular",

@@ -1,9 +1,34 @@
 import { Router, Request, Response } from "express";
+import { createHmac, randomBytes } from "crypto";
 import fs from "fs";
 import path from "path";
 import dotenv from "dotenv";
+import { PLANOS_CONFIG, PLANOS_LISTA, PlanoConfig, PlanoId, gerarPixEmvComValor } from "../shared/planos";
+import { AuthenticatedRequest, requireAdmin, requireAuth } from "./authMiddleware";
+import {
+  createRateLimiter,
+  getAllowedAppOrigin,
+  timingSafeEqualStr,
+} from "./securityMiddleware";
+import {
+  isPaymentAlreadyActivated,
+  recordActivatedSubscription,
+} from "./subscriptionStore";
+import { getClientIp, logSecurityEvent, maskEmail } from "./auditLogger";
 
 export const mercadoPagoRouter = Router();
+
+const checkoutRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 25,
+  keyPrefix: "mp_checkout",
+});
+
+const verifyRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 40,
+  keyPrefix: "mp_verify",
+});
 
 const isValidMpToken = (t?: string) => {
   if (!t) return false;
@@ -27,7 +52,7 @@ const getAccessToken = () => {
       "/etc/secrets/mp_access_token",
       "/etc/secrets/MP_ACCESS_TOKEN",
       "/run/secrets/mp_access_token",
-      path.resolve(process.cwd(), ".secrets", "mp_access_token")
+      path.resolve(process.cwd(), ".secrets", "mp_access_token"),
     ];
     for (const sp of secretPaths) {
       try {
@@ -39,11 +64,13 @@ const getAccessToken = () => {
             break;
           }
         }
-      } catch (_) {}
+      } catch {
+        // Ignore unreadable secret mount
+      }
     }
   }
 
-  // 3. Check .env file if available
+  // 3. Check local .env file if available (never falls back to hardcoded credential)
   if (!isValidMpToken(token)) {
     try {
       const envPath = path.resolve(process.cwd(), ".env");
@@ -55,23 +82,17 @@ const getAccessToken = () => {
           process.env.MP_ACCESS_TOKEN = token;
         }
       }
-    } catch (e) {
-      console.warn("[MercadoPago] Aviso lendo .env:", e);
+    } catch {
+      // Ignore .env read errors
     }
   }
 
-  // 4. Default fallback token
-  if (!isValidMpToken(token)) {
-    token = "TEST-APP_USR-2565309297640202-110220-5c63cb98192db617bc8b429cce43a053-3812664448";
-    process.env.MP_ACCESS_TOKEN = token;
-  }
-
-  return token.replace(/^["']|["']$/g, "").trim();
+  return isValidMpToken(token) ? token.replace(/^["']|["']$/g, "").trim() : "";
 };
 
 const getApiBearerToken = () => {
   const token = getAccessToken();
-  // When TEST- is prepended to an APP_USR token, sanitize it for the MP API call
+  if (!token) return "";
   if (token.startsWith("TEST-APP_USR-")) {
     return token.replace(/^TEST-/, "");
   }
@@ -79,18 +100,53 @@ const getApiBearerToken = () => {
 };
 
 const getAppUrl = (req?: Request) => {
-  return (process.env.APP_URL || "https://gabarita.ai.studio").replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+  const envUrl = (process.env.APP_URL || "").replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+  if (envUrl) return envUrl;
+  return getAllowedAppOrigin(req);
 };
 
-// In-memory cache of recent transactions to allow live in-app confirmation
+export function resolveAuthoritativePlan(planId: unknown): PlanoConfig | null {
+  if (typeof planId !== "string") return null;
+  const clean = planId.trim().toLowerCase() as PlanoId;
+  if (clean in PLANOS_CONFIG) {
+    return PLANOS_CONFIG[clean];
+  }
+  return null;
+}
+
+export function verifyMercadoPagoWebhookSignature(req: Request, dataId: string): boolean {
+  const webhookSecret = (process.env.MP_WEBHOOK_SECRET || "").trim();
+  if (!webhookSecret) return true; // Optional unless MP_WEBHOOK_SECRET is configured
+
+  const xSig = req.headers["x-signature"];
+  const xReqId = req.headers["x-request-id"];
+  if (typeof xSig !== "string" || !xSig.trim()) return false;
+
+  let ts = "";
+  let v1 = "";
+  for (const part of xSig.split(",")) {
+    const [k, v] = part.split("=");
+    if (k?.trim() === "ts") ts = (v || "").trim();
+    if (k?.trim() === "v1") v1 = (v || "").trim();
+  }
+  if (!ts || !v1) return false;
+
+  const requestId = typeof xReqId === "string" ? xReqId.trim() : "";
+  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+  const computed = createHmac("sha256", webhookSecret).update(manifest).digest("hex");
+  return timingSafeEqualStr(computed, v1);
+}
+
 interface TransactionRecord {
   id: string;
   type: "preference" | "pix";
   planId: string;
   planName: string;
   price: number;
+  userUid?: string;
   userEmail?: string;
   userName?: string;
+  externalReference?: string;
   status: "pending" | "approved" | "rejected" | "cancelled";
   initPoint?: string;
   pixQrCode?: string;
@@ -100,16 +156,17 @@ interface TransactionRecord {
 
 const recentTransactions: Map<string, TransactionRecord> = new Map();
 
-import { PLANOS_CONFIG, PLANOS_LISTA, gerarPixEmvComValor } from "../shared/planos";
-
-export const PLAN_PIX_KEYS: Record<string, { code: string; price: number; formattedPrice: string; beneficiary: string; city: string; txid: string }> = {
+export const PLAN_PIX_KEYS: Record<
+  string,
+  { code: string; price: number; formattedPrice: string; beneficiary: string; city: string; txid: string }
+> = {
   mensal: {
     price: PLANOS_CONFIG.mensal.price,
     formattedPrice: PLANOS_CONFIG.mensal.formattedPrice,
     beneficiary: "Luiz De Luca",
     city: "São Paulo",
     txid: "1745077504960226",
-    code: gerarPixEmvComValor(PLANOS_CONFIG.mensal.price, "daqr1745077504960226")
+    code: gerarPixEmvComValor(PLANOS_CONFIG.mensal.price, "daqr1745077504960226"),
   },
   trimestral: {
     price: PLANOS_CONFIG.trimestral.price,
@@ -117,7 +174,7 @@ export const PLAN_PIX_KEYS: Record<string, { code: string; price: number; format
     beneficiary: "Luiz De Luca",
     city: "São Paulo",
     txid: "1745077506510046",
-    code: gerarPixEmvComValor(PLANOS_CONFIG.trimestral.price, "daqr1745077506510046")
+    code: gerarPixEmvComValor(PLANOS_CONFIG.trimestral.price, "daqr1745077506510046"),
   },
   semestral: {
     price: PLANOS_CONFIG.semestral.price,
@@ -125,7 +182,7 @@ export const PLAN_PIX_KEYS: Record<string, { code: string; price: number; format
     beneficiary: "Luiz De Luca",
     city: "São Paulo",
     txid: "1745077507226366",
-    code: gerarPixEmvComValor(PLANOS_CONFIG.semestral.price, "daqr1745077507226366")
+    code: gerarPixEmvComValor(PLANOS_CONFIG.semestral.price, "daqr1745077507226366"),
   },
   anual: {
     price: PLANOS_CONFIG.anual.price,
@@ -133,8 +190,8 @@ export const PLAN_PIX_KEYS: Record<string, { code: string; price: number; format
     beneficiary: "Luiz De Luca",
     city: "São Paulo",
     txid: "1745077507570396",
-    code: gerarPixEmvComValor(PLANOS_CONFIG.anual.price, "daqr1745077507570396")
-  }
+    code: gerarPixEmvComValor(PLANOS_CONFIG.anual.price, "daqr1745077507570396"),
+  },
 };
 
 export const PLANOS_PADRAO = PLANOS_LISTA.map((p) => ({
@@ -149,7 +206,6 @@ export const PLANOS_PADRAO = PLANOS_LISTA.map((p) => ({
 
 /**
  * GET /api/mercadopago/planos
- * Returns configured standard plans
  */
 mercadoPagoRouter.get("/planos", (_req: Request, res: Response) => {
   return res.json({ planos: PLANOS_PADRAO });
@@ -157,7 +213,6 @@ mercadoPagoRouter.get("/planos", (_req: Request, res: Response) => {
 
 /**
  * GET /api/mercadopago/chaves-pix
- * Returns configured official PIX keys for each plan
  */
 mercadoPagoRouter.get("/chaves-pix", (_req: Request, res: Response) => {
   return res.json({ chaves: PLAN_PIX_KEYS });
@@ -165,7 +220,6 @@ mercadoPagoRouter.get("/chaves-pix", (_req: Request, res: Response) => {
 
 /**
  * GET /api/mercadopago/config
- * Returns integration status
  */
 mercadoPagoRouter.get("/config", (req: Request, res: Response) => {
   const token = getAccessToken();
@@ -173,87 +227,94 @@ mercadoPagoRouter.get("/config", (req: Request, res: Response) => {
     configured: Boolean(token && token.length > 10),
     appUrl: getAppUrl(req),
     publicKeyAvailable: false,
-    environment: token.startsWith("TEST-") ? "sandbox" : "production",
+    environment: token ? (token.startsWith("TEST-") ? "sandbox" : "production") : "unconfigured",
+    webhookSignatureEnforced: Boolean((process.env.MP_WEBHOOK_SECRET || "").trim()),
   });
 });
 
 /**
- * POST /api/mercadopago/configurar-token
- * Receives and configures the Mercado Pago Secret Access Token
+ * POST /api/mercadopago/configurar-token (ADMIN ONLY, memory-only runtime update)
  */
-mercadoPagoRouter.post("/configurar-token", (req: Request, res: Response) => {
-  const { token } = req.body;
+mercadoPagoRouter.post("/configurar-token", requireAdmin, (req: Request, res: Response) => {
+  const { token } = req.body || {};
   if (!token || typeof token !== "string") {
     return res.status(400).json({ erro: "Token inválido fornecido." });
   }
   const clean = token.replace(/^["']|["']$/g, "").trim();
   if (!clean.startsWith("APP_USR-") && !clean.startsWith("TEST-")) {
-    return res.status(400).json({ erro: "Formato do Access Token inválido. Deve iniciar com APP_USR- ou TEST-" });
+    return res.status(400).json({
+      erro: "Formato do Access Token inválido. Deve iniciar com APP_USR- ou TEST-",
+    });
   }
   process.env.MP_ACCESS_TOKEN = clean;
-  try {
-    const envPath = path.resolve(process.cwd(), ".env");
-    let content = "";
-    if (fs.existsSync(envPath)) {
-      content = fs.readFileSync(envPath, "utf-8");
-    }
-    if (content.includes("MP_ACCESS_TOKEN=")) {
-      content = content.replace(/MP_ACCESS_TOKEN=.*/g, `MP_ACCESS_TOKEN="${clean}"`);
-    } else {
-      content += `\nMP_ACCESS_TOKEN="${clean}"\n`;
-    }
-    fs.writeFileSync(envPath, content, "utf-8");
-  } catch (_) {}
+
+  logSecurityEvent({
+    level: "info",
+    event: "mercadopago_token_updated",
+    ip: getClientIp(req),
+    path: req.path,
+    method: req.method,
+    status: 200,
+    detail: { environment: clean.startsWith("TEST-") ? "sandbox" : "production" },
+  });
 
   return res.json({
     sucesso: true,
-    mensagem: "Access Token do Mercado Pago atualizado com sucesso na SECRET do sistema.",
+    mensagem: "Access Token do Mercado Pago atualizado na memória do servidor.",
     ambiente: clean.startsWith("TEST-") ? "sandbox" : "production",
   });
 });
 
 /**
  * POST /api/mercadopago/criar-preferencia
- * Creates a Mercado Pago Checkout Pro Preference
+ * Authoritative price comes ONLY from PLANOS_CONFIG (never trusts client price).
  */
-mercadoPagoRouter.post("/criar-preferencia", async (req: Request, res: Response) => {
+mercadoPagoRouter.post("/criar-preferencia", requireAuth, checkoutRateLimiter, async (req: Request, res: Response) => {
   try {
     const rawToken = getAccessToken();
     const token = getApiBearerToken();
     if (!token) {
-      return res.status(500).json({
-        erro: "Mercado Pago Access Token não configurado no servidor.",
+      return res.status(503).json({
+        erro: "Pagamento via Mercado Pago ainda não está configurado neste ambiente (MP_ACCESS_TOKEN ausente).",
       });
     }
 
-    const { planId, planName, price, userEmail, userName } = req.body;
-    const numPrice = Number(price);
-    if (!planId || !numPrice || isNaN(numPrice)) {
-      return res.status(400).json({ erro: "Dados de plano inválidos." });
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const { planId, userName } = req.body || {};
+    const planConfig = resolveAuthoritativePlan(planId);
+    if (!planConfig) {
+      return res.status(400).json({ erro: "Plano selecionado inválido." });
     }
+
+    const effectiveEmail = (authUser.email || "").trim().toLowerCase().slice(0, 160);
+    const effectiveName = (typeof userName === "string" ? userName.trim() : "Estudante Gabarita").slice(0, 120);
+    const ownerId = authUser.uid;
+    const nonce = randomBytes(6).toString("hex");
+    const externalReference = `${ownerId}|${planConfig.id}|${nonce}`;
 
     const appUrl = getAppUrl(req);
     const preferencePayload = {
       items: [
         {
-          id: String(planId),
-          title: `Gabarita Vestibulares — Plano ${planName || planId}`,
-          description: `Assinatura de estudos preparatórios Gabarita (${planName || planId})`,
+          id: planConfig.id,
+          title: `Gabarita Vestibulares — Plano ${planConfig.nome}`,
+          description: `Assinatura de estudos preparatórios Gabarita (${planConfig.nome})`,
           quantity: 1,
           currency_id: "BRL",
-          unit_price: parseFloat(numPrice.toFixed(2)),
+          unit_price: Number(planConfig.price.toFixed(2)),
         },
       ],
       payer: {
-        name: userName || "Estudante Gabarita",
-        email: userEmail && userEmail.includes("@") ? userEmail : "aluno@gabarita.com.br",
+        name: effectiveName || "Estudante Gabarita",
+        email: effectiveEmail && effectiveEmail.includes("@") ? effectiveEmail : "aluno@gabarita.com.br",
       },
       back_urls: {
-        success: `${appUrl}/?status=approved&plan=${planId}`,
-        pending: `${appUrl}/?status=pending&plan=${planId}`,
-        failure: `${appUrl}/?status=failure&plan=${planId}`,
+        success: `${appUrl}/?mp_return=success&plan=${encodeURIComponent(planConfig.id)}`,
+        pending: `${appUrl}/?mp_return=pending&plan=${encodeURIComponent(planConfig.id)}`,
+        failure: `${appUrl}/?mp_return=failure&plan=${encodeURIComponent(planConfig.id)}`,
       },
       auto_return: "all",
+      external_reference: externalReference,
       notification_url: `${appUrl}/api/mercadopago/webhook`,
       statement_descriptor: "GABARITA",
       payment_methods: {
@@ -261,57 +322,52 @@ mercadoPagoRouter.post("/criar-preferencia", async (req: Request, res: Response)
         installments: 12,
       },
       metadata: {
-        plan_id: planId,
-        user_email: userEmail,
-        user_name: userName,
+        plan_id: planConfig.id,
+        user_uid: authUser?.uid || "",
+        user_email: effectiveEmail,
+        user_name: effectiveName,
       },
     };
 
     const mpResponse = await fetch("https://api.mercadopago.com/checkout/preferences", {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${token}`,
+        Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        Accept: "application/json",
         "User-Agent": "Gabarita-App/1.0",
       },
       body: JSON.stringify(preferencePayload),
     });
 
     const rawText = await mpResponse.text();
-    console.log("[MercadoPago] HTTP Status:", mpResponse.status, "Raw Text:", rawText);
-
     let data: any = {};
     try {
       data = rawText ? JSON.parse(rawText) : {};
-    } catch (parseError) {
-      console.error("[MercadoPago] Falha ao fazer parse de resposta não-JSON:", rawText);
+    } catch {
       return res.status(502).json({
         erro: `Mercado Pago retornou resposta inválida (HTTP ${mpResponse.status}).`,
-        detalhes: rawText,
       });
     }
 
     if (!mpResponse.ok) {
-      console.error("[MercadoPago] Erro ao criar preferência:", mpResponse.status, data, rawText);
       return res.status(mpResponse.status).json({
         erro: data.message || `Erro ao conectar com Mercado Pago (HTTP ${mpResponse.status}).`,
         status: mpResponse.status,
-        detalhes: data,
-        raw: rawText,
       });
     }
 
-    // Save transaction
     if (data.id) {
-      recentTransactions.set(data.id, {
-        id: data.id,
+      recentTransactions.set(String(data.id), {
+        id: String(data.id),
         type: "preference",
-        planId,
-        planName: planName || planId,
-        price: numPrice,
-        userEmail,
-        userName,
+        planId: planConfig.id,
+        planName: planConfig.nome,
+        price: planConfig.price,
+        userUid: authUser?.uid,
+        userEmail: effectiveEmail || undefined,
+        userName: effectiveName,
+        externalReference,
         status: "pending",
         initPoint: data.init_point,
         createdAt: new Date().toISOString(),
@@ -319,60 +375,58 @@ mercadoPagoRouter.post("/criar-preferencia", async (req: Request, res: Response)
     }
 
     const isSandbox = rawToken.startsWith("TEST-");
-    const activeInitPoint = (isSandbox && data.sandbox_init_point) ? data.sandbox_init_point : data.init_point;
+    const activeInitPoint = isSandbox && data.sandbox_init_point ? data.sandbox_init_point : data.init_point;
 
     return res.json({
       id: data.id,
       init_point: activeInitPoint,
       production_init_point: data.init_point,
       sandbox_init_point: data.sandbox_init_point,
-      planId,
-      price: numPrice,
+      planId: planConfig.id,
+      price: planConfig.price,
     });
   } catch (error: any) {
     console.error("[MercadoPago] Exceção criar-preferencia:", error);
-    return res.status(500).json({ erro: error.message || "Erro interno do servidor." });
+    return res.status(500).json({ erro: "Erro interno ao iniciar pagamento." });
   }
 });
 
 /**
  * POST /api/mercadopago/criar-pix
- * Creates an instant PIX payment via Mercado Pago Payments API
+ * Authoritative price comes ONLY from PLANOS_CONFIG.
  */
-mercadoPagoRouter.post("/criar-pix", async (req: Request, res: Response) => {
+mercadoPagoRouter.post("/criar-pix", requireAuth, checkoutRateLimiter, async (req: Request, res: Response) => {
   try {
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const { planId, userName } = req.body || {};
+    const planConfig = resolveAuthoritativePlan(planId);
+    if (!planConfig) {
+      return res.status(400).json({ erro: "Plano selecionado inválido." });
+    }
+
+    const effectiveEmail = (authUser.email || "").trim().toLowerCase().slice(0, 160);
+    const effectiveName = (typeof userName === "string" ? userName.trim() : "Estudante Gabarita").slice(0, 120);
+
     const token = getApiBearerToken();
-    if (!token) {
-      return res.status(500).json({
-        erro: "Mercado Pago Access Token não configurado no servidor.",
-      });
-    }
 
-    const { planId, planName, price, userEmail, userName } = req.body;
-    const numPrice = Number(price);
-    if (!planId || !numPrice || isNaN(numPrice)) {
-      return res.status(400).json({ erro: "Dados de plano inválidos." });
-    }
-
-    // Check if an official PIX key is configured for this plan or price
-    const planKey = PLAN_PIX_KEYS[planId] || Object.values(PLAN_PIX_KEYS).find(p => Math.abs(p.price - numPrice) < 0.05);
-    if (planKey) {
+    // Official static/EMV PIX fallback when MP API key isn't required or matches configured plan keys
+    const planKey = PLAN_PIX_KEYS[planConfig.id];
+    if (planKey && !token) {
       const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data=${encodeURIComponent(planKey.code)}`;
-      const txId = `pix_luiz_${planId}_${Date.now()}`;
-      
-      const pixRecord: TransactionRecord = {
+      const txId = `pix_luiz_${planConfig.id}_${Date.now()}`;
+      recentTransactions.set(txId, {
         id: txId,
         type: "pix",
-        planId,
-        planName: planName || planId,
+        planId: planConfig.id,
+        planName: planConfig.nome,
         price: planKey.price,
-        userEmail,
-        userName,
+        userUid: authUser?.uid,
+        userEmail: effectiveEmail || undefined,
+        userName: effectiveName,
         status: "pending",
         pixQrCode: planKey.code,
         createdAt: new Date().toISOString(),
-      };
-      recentTransactions.set(txId, pixRecord);
+      });
 
       return res.json({
         id: txId,
@@ -383,41 +437,80 @@ mercadoPagoRouter.post("/criar-pix", async (req: Request, res: Response) => {
         city: planKey.city,
         price: planKey.price,
         formatted_price: planKey.formattedPrice,
-        planId,
+        planId: planConfig.id,
+      });
+    }
+
+    if (!token) {
+      return res.status(503).json({
+        erro: "Pagamento via Mercado Pago não configurado no servidor.",
+      });
+    }
+
+    // Prefer official PLAN_PIX_KEYS EMV flow when configured for the exact plan
+    if (planKey) {
+      const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data=${encodeURIComponent(planKey.code)}`;
+      const txId = `pix_luiz_${planConfig.id}_${Date.now()}`;
+      recentTransactions.set(txId, {
+        id: txId,
+        type: "pix",
+        planId: planConfig.id,
+        planName: planConfig.nome,
+        price: planKey.price,
+        userUid: authUser?.uid,
+        userEmail: effectiveEmail || undefined,
+        userName: effectiveName,
+        status: "pending",
+        pixQrCode: planKey.code,
+        createdAt: new Date().toISOString(),
+      });
+
+      return res.json({
+        id: txId,
+        status: "pending",
+        qr_code: planKey.code,
+        qr_code_image_url: qrCodeUrl,
+        beneficiary: planKey.beneficiary,
+        city: planKey.city,
+        price: planKey.price,
+        formatted_price: planKey.formattedPrice,
+        planId: planConfig.id,
       });
     }
 
     const appUrl = getAppUrl(req);
-    const cleanName = (userName || "Estudante Gabarita").trim();
-    const nameParts = cleanName.split(/\s+/);
+    const nameParts = effectiveName.split(/\s+/);
     const firstName = nameParts[0] || "Estudante";
     const lastName = nameParts.slice(1).join(" ") || "Gabarita";
+    const ownerId = authUser?.uid || (effectiveEmail ? `email:${effectiveEmail}` : "anon");
+    const externalReference = `${ownerId}|${planConfig.id}|${randomBytes(6).toString("hex")}`;
 
     const paymentPayload = {
-      transaction_amount: parseFloat(numPrice.toFixed(2)),
-      description: `Gabarita Vestibulares — Plano ${planName || planId}`,
+      transaction_amount: Number(planConfig.price.toFixed(2)),
+      description: `Gabarita Vestibulares — Plano ${planConfig.nome}`,
       payment_method_id: "pix",
+      external_reference: externalReference,
       payer: {
-        email: userEmail && userEmail.includes("@") ? userEmail : "aluno@gabarita.com.br",
+        email: effectiveEmail && effectiveEmail.includes("@") ? effectiveEmail : "aluno@gabarita.com.br",
         first_name: firstName,
         last_name: lastName,
       },
       notification_url: `${appUrl}/api/mercadopago/webhook`,
       metadata: {
-        plan_id: planId,
-        user_email: userEmail,
-        user_name: userName,
+        plan_id: planConfig.id,
+        user_uid: authUser?.uid || "",
+        user_email: effectiveEmail,
+        user_name: effectiveName,
       },
     };
 
-    const idempotencyKey = `pix_${planId}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-
+    const idempotencyKey = `pix_${planConfig.id}_${Date.now()}_${randomBytes(4).toString("hex")}`;
     const mpResponse = await fetch("https://api.mercadopago.com/v1/payments", {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${token}`,
+        Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        Accept: "application/json",
         "User-Agent": "Gabarita-App/1.0",
         "X-Idempotency-Key": idempotencyKey,
       },
@@ -436,29 +529,28 @@ mercadoPagoRouter.post("/criar-pix", async (req: Request, res: Response) => {
     }
 
     if (!mpResponse.ok) {
-      console.warn("[MercadoPago] Aviso PIX direto:", data);
       return res.status(mpResponse.status).json({
         erro: data.message || "Não foi possível gerar PIX direto.",
-        detalhes: data,
         fallbackToCheckout: true,
       });
     }
 
     const txData = data.point_of_interaction?.transaction_data;
-    const pixRecord: TransactionRecord = {
+    recentTransactions.set(String(data.id), {
       id: String(data.id),
       type: "pix",
-      planId,
-      planName: planName || planId,
-      price: numPrice,
-      userEmail,
-      userName,
+      planId: planConfig.id,
+      planName: planConfig.nome,
+      price: planConfig.price,
+      userUid: authUser?.uid,
+      userEmail: effectiveEmail || undefined,
+      userName: effectiveName,
+      externalReference,
       status: data.status === "approved" ? "approved" : "pending",
       pixQrCode: txData?.qr_code,
       pixQrCodeBase64: txData?.qr_code_base64,
       createdAt: new Date().toISOString(),
-    };
-    recentTransactions.set(String(data.id), pixRecord);
+    });
 
     return res.json({
       id: data.id,
@@ -466,42 +558,76 @@ mercadoPagoRouter.post("/criar-pix", async (req: Request, res: Response) => {
       qr_code: txData?.qr_code,
       qr_code_base64: txData?.qr_code_base64,
       ticket_url: txData?.ticket_url,
+      planId: planConfig.id,
+      price: planConfig.price,
     });
   } catch (error: any) {
     console.error("[MercadoPago] Exceção criar-pix:", error);
-    return res.status(500).json({ erro: error.message || "Erro interno do servidor." });
+    return res.status(500).json({ erro: "Erro interno ao gerar PIX." });
   }
 });
 
 /**
  * GET /api/mercadopago/consultar-pagamento/:id
- * Polls payment status from Mercado Pago
  */
-mercadoPagoRouter.get("/consultar-pagamento/:id", async (req: Request, res: Response) => {
+mercadoPagoRouter.get("/consultar-pagamento/:id", requireAuth, verifyRateLimiter, async (req: Request, res: Response) => {
   try {
+    const authUser = (req as AuthenticatedRequest).authUser!;
     const token = getApiBearerToken();
-    const paymentId = req.params.id;
+    const paymentId = String(req.params.id || "").replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!paymentId) return res.status(400).json({ erro: "ID de pagamento inválido." });
 
-    if (!token) {
-      return res.status(500).json({ erro: "Token não configurado." });
+    const local = recentTransactions.get(paymentId);
+    const activated = isPaymentAlreadyActivated(paymentId);
+    const isAdminUser = authUser.role === "admin";
+
+    const localOwned =
+      local &&
+      ((local.userUid && local.userUid === authUser.uid) ||
+        (local.userEmail && authUser.email && local.userEmail === authUser.email));
+    const activatedOwned =
+      activated &&
+      ((activated.uid && activated.uid === authUser.uid) ||
+        (activated.email && authUser.email && activated.email === authUser.email));
+
+    if ((local && !localOwned && !isAdminUser) || (activated && !activatedOwned && !isAdminUser)) {
+      return res.status(403).json({ erro: "Acesso negado a este pagamento." });
     }
 
-    const mpResponse = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-      headers: {
-        "Authorization": `Bearer ${token}`,
-      },
+    if (!token) {
+      if (local && (localOwned || isAdminUser)) {
+        return res.json({ id: paymentId, status: local.status, planId: local.planId });
+      }
+      return res.status(503).json({ erro: "Mercado Pago não configurado." });
+    }
+
+    const mpResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
 
     if (!mpResponse.ok) {
-      // Check in-memory store
-      const local = recentTransactions.get(paymentId);
-      if (local) {
-        return res.json({ id: paymentId, status: local.status });
+      if (local && (localOwned || isAdminUser)) {
+        return res.json({ id: paymentId, status: local.status, planId: local.planId });
       }
       return res.status(mpResponse.status).json({ erro: "Pagamento não encontrado no Mercado Pago." });
     }
 
     const data: any = await mpResponse.json();
+    const extRef = String(data.external_reference || "");
+    const metaUid = String(data.metadata?.user_uid || "");
+    const metaEmail = String(data.metadata?.user_email || data.payer?.email || "").toLowerCase();
+    const mpOwned =
+      isAdminUser ||
+      Boolean(localOwned) ||
+      Boolean(activatedOwned) ||
+      metaUid === authUser.uid ||
+      extRef.startsWith(`${authUser.uid}|`) ||
+      (authUser.email && (metaEmail === authUser.email || extRef.startsWith(`email:${authUser.email}|`)));
+
+    if (!mpOwned) {
+      return res.status(403).json({ erro: "Acesso negado a este pagamento." });
+    }
+
     return res.json({
       id: data.id,
       status: data.status,
@@ -509,107 +635,196 @@ mercadoPagoRouter.get("/consultar-pagamento/:id", async (req: Request, res: Resp
       planId: data.metadata?.plan_id,
       date_approved: data.date_approved,
     });
-  } catch (error: any) {
-    return res.status(500).json({ erro: error.message });
+  } catch {
+    return res.status(500).json({ erro: "Erro ao consultar pagamento." });
   }
 });
 
-// Set of activated payment IDs to prevent replay
-const activatedPaymentIds = new Set<string>();
-
 /**
  * POST /api/mercadopago/verificar-status
- * Verifies if a real payment has been approved on Mercado Pago for a plan or user
+ * Verifies real payment approval via Mercado Pago API with strict ownership & replay checks.
  */
-mercadoPagoRouter.post("/verificar-status", async (req: Request, res: Response) => {
+mercadoPagoRouter.post("/verificar-status", requireAuth, verifyRateLimiter, async (req: Request, res: Response) => {
   try {
-    const { planId, paymentId, userEmail, price } = req.body;
+    const authUser = (req as AuthenticatedRequest).authUser!;
+    const { planId, paymentId } = req.body || {};
     const token = getApiBearerToken();
 
     if (!token) {
-      return res.status(500).json({ approved: false, erro: "Token do Mercado Pago não configurado." });
+      return res.status(503).json({ approved: false, erro: "Token do Mercado Pago não configurado." });
     }
 
-    const targetPrice = Number(price) || (planId && PLAN_PIX_KEYS[planId]?.price);
+    const planConfig = resolveAuthoritativePlan(planId);
+    const targetPrice = planConfig?.price;
+    const callerUid = authUser.uid;
+    const callerEmail = (authUser.email || "").trim().toLowerCase();
 
-    // 1. Check if specific paymentId was supplied and is approved
+    if (!callerUid && !callerEmail) {
+      return res.status(401).json({
+        approved: false,
+        erro: "Identificação de usuário necessária para validar pagamento.",
+      });
+    }
+
+    // 1. Check specific paymentId against Mercado Pago API (never grant unverified pix_ strings)
     if (paymentId) {
-      const pIdStr = String(paymentId);
-      const local = recentTransactions.get(pIdStr);
-      if (local && local.status === "approved") {
-        return res.json({
-          approved: true,
-          status: "approved",
-          planId: local.planId || planId,
-          paymentId: local.id,
-          amount: local.price,
-          date_approved: new Date().toISOString(),
-        });
-      }
-
-      if (!pIdStr.startsWith("pix_")) {
-        try {
-          const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${pIdStr}`, {
-            headers: { Authorization: `Bearer ${token}` },
+      const pIdStr = String(paymentId).replace(/[^a-zA-Z0-9_-]/g, "");
+      if (pIdStr && !pIdStr.startsWith("pix_luiz_")) {
+        const alreadyUsed = isPaymentAlreadyActivated(pIdStr);
+        if (alreadyUsed) {
+          const sameOwner =
+            (callerUid && alreadyUsed.uid === callerUid) ||
+            (callerEmail && alreadyUsed.email === callerEmail);
+          if (!sameOwner) {
+            logSecurityEvent({
+              level: "critical",
+              event: "mp_payment_replay_blocked",
+              actor: callerUid || maskEmail(callerEmail),
+              ip: getClientIp(req),
+              path: req.path,
+              method: req.method,
+              status: 403,
+              detail: { paymentId: pIdStr },
+            });
+            return res.status(403).json({
+              approved: false,
+              erro: "Este pagamento já foi utilizado por outra conta.",
+            });
+          }
+          return res.json({
+            approved: true,
+            status: "approved",
+            alreadyActivated: true,
+            planId: alreadyUsed.planId,
+            paymentId: alreadyUsed.paymentId,
+            amount: alreadyUsed.amount,
+            date_approved: alreadyUsed.activatedAt,
           });
-          if (mpRes.ok) {
-            const data: any = await mpRes.json();
-            if (data.status === "approved") {
-              if (local) local.status = "approved";
-              return res.json({
-                approved: true,
-                status: "approved",
-                planId: data.metadata?.plan_id || local?.planId || planId,
-                paymentId: data.id,
-                amount: data.transaction_amount,
-                date_approved: data.date_approved,
+        }
+
+        const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(pIdStr)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (mpRes.ok) {
+          const data: any = await mpRes.json();
+          if (data.status === "approved") {
+            const pAmount = Number(data.transaction_amount || 0);
+            const resolvedPlanId = String(data.metadata?.plan_id || planConfig?.id || "mensal").toLowerCase();
+            const resolvedPlan = resolveAuthoritativePlan(resolvedPlanId) || planConfig;
+            if (resolvedPlan && pAmount + 0.05 < resolvedPlan.price) {
+              return res.status(400).json({
+                approved: false,
+                erro: "Valor pago divergente do valor oficial do plano.",
               });
             }
+
+            const extRef = String(data.external_reference || "");
+            const metaUid = String(data.metadata?.user_uid || "");
+            const metaEmail = String(data.metadata?.user_email || data.payer?.email || "").toLowerCase();
+            const ownerMatches =
+              (callerUid && (metaUid === callerUid || extRef.startsWith(`${callerUid}|`))) ||
+              (callerEmail && (metaEmail === callerEmail || extRef.startsWith(`email:${callerEmail}|`)));
+
+            if ((metaUid || metaEmail || extRef.includes("|")) && !ownerMatches) {
+              logSecurityEvent({
+                level: "critical",
+                event: "mp_payment_owner_mismatch",
+                actor: callerUid || maskEmail(callerEmail),
+                ip: getClientIp(req),
+                path: req.path,
+                method: req.method,
+                status: 403,
+                detail: { paymentId: pIdStr },
+              });
+              return res.status(403).json({
+                approved: false,
+                erro: "Pagamento pertence a outro usuário.",
+              });
+            }
+
+            const targetUid = callerUid || metaUid || `email:${callerEmail}`;
+            const { record } = recordActivatedSubscription({
+              paymentId: String(data.id),
+              uid: targetUid,
+              email: callerEmail || metaEmail,
+              planId: resolvedPlan?.id || resolvedPlanId,
+              provider: "mercadopago",
+              amount: pAmount,
+            });
+
+            return res.json({
+              approved: true,
+              status: "approved",
+              planId: record.planId,
+              paymentId: String(data.id),
+              amount: pAmount,
+              date_approved: data.date_approved,
+            });
           }
-        } catch (err) {
-          console.warn("[MercadoPago] Erro ao consultar pagamento por ID:", err);
         }
       }
     }
 
-    // 2. Query recent approved payments from Mercado Pago API
+    // 2. Query recent approved payments ONLY matching verified uid/email AND exact plan price (never || true)
     try {
-      const searchRes = await fetch("https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=15", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const searchRes = await fetch(
+        "https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=15",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
 
       if (searchRes.ok) {
         const searchData: any = await searchRes.json();
         const payments: any[] = searchData.results || [];
 
         for (const p of payments) {
-          if (p.status === "approved") {
-            const pAmount = Number(p.transaction_amount);
-            const pEmail = (p.payer?.email || "").toLowerCase();
-            const targetEmail = (userEmail || "").toLowerCase();
-            const metaPlan = p.metadata?.plan_id;
+          if (p.status !== "approved") continue;
+          const pIdStr = String(p.id);
+          const alreadyUsed = isPaymentAlreadyActivated(pIdStr);
+          if (alreadyUsed) continue;
 
-            // Check if payment happened recently (last 3 hours)
-            const paymentTime = new Date(p.date_approved || p.date_created).getTime();
-            const threeHoursAgo = Date.now() - 3 * 60 * 60 * 1000;
-            const isRecent = paymentTime > threeHoursAgo;
+          const pAmount = Number(p.transaction_amount || 0);
+          const pEmail = String(p.payer?.email || "").toLowerCase();
+          const metaEmail = String(p.metadata?.user_email || "").toLowerCase();
+          const metaUid = String(p.metadata?.user_uid || "");
+          const extRef = String(p.external_reference || "");
+          const metaPlan = String(p.metadata?.plan_id || "").toLowerCase();
 
-            const priceMatches = targetPrice && Math.abs(pAmount - targetPrice) < 0.1;
-            const planMatches = metaPlan && metaPlan === planId;
-            const emailMatches = targetEmail && pEmail && pEmail === targetEmail;
+          const paymentTime = new Date(p.date_approved || p.date_created).getTime();
+          const threeHoursAgo = Date.now() - 3 * 60 * 60 * 1000;
+          if (paymentTime <= threeHoursAgo) continue;
 
-            if (isRecent && (planMatches || (priceMatches && (!userEmail || emailMatches || true)))) {
-              const matchedPaymentId = String(p.id);
-              return res.json({
-                approved: true,
-                status: "approved",
-                planId: metaPlan || planId,
-                paymentId: matchedPaymentId,
-                amount: pAmount,
-                date_approved: p.date_approved || p.date_created,
-                payment_method: p.payment_method_id,
-              });
-            }
+          const priceMatches = targetPrice ? Math.abs(pAmount - targetPrice) < 0.05 : false;
+          const planMatches = planConfig ? metaPlan === planConfig.id : false;
+          const uidMatches = Boolean(callerUid && (metaUid === callerUid || extRef.startsWith(`${callerUid}|`)));
+          const emailMatches = Boolean(
+            callerEmail &&
+              (pEmail === callerEmail ||
+                metaEmail === callerEmail ||
+                extRef.startsWith(`email:${callerEmail}|`))
+          );
+
+          if ((uidMatches || emailMatches) && (planMatches || priceMatches)) {
+            const finalPlan = resolveAuthoritativePlan(metaPlan) || planConfig;
+            if (!finalPlan || pAmount + 0.05 < finalPlan.price) continue;
+
+            const { record } = recordActivatedSubscription({
+              paymentId: pIdStr,
+              uid: callerUid || metaUid || `email:${callerEmail}`,
+              email: callerEmail || metaEmail || pEmail,
+              planId: finalPlan.id,
+              provider: "mercadopago",
+              amount: pAmount,
+            });
+
+            return res.json({
+              approved: true,
+              status: "approved",
+              planId: record.planId,
+              paymentId: pIdStr,
+              amount: pAmount,
+              date_approved: p.date_approved || p.date_created,
+              payment_method: p.payment_method_id,
+            });
           }
         }
       }
@@ -622,47 +837,81 @@ mercadoPagoRouter.post("/verificar-status", async (req: Request, res: Response) 
       status: "pending",
       message: "Nenhum pagamento correspondente aprovado ainda. Aguardando compensação.",
     });
-  } catch (error: any) {
-    console.error("[MercadoPago] Exceção verificar-status:", error);
-    return res.status(500).json({ approved: false, erro: error.message });
+  } catch {
+    return res.status(500).json({ approved: false, erro: "Erro ao verificar status do pagamento." });
   }
 });
 
 /**
  * POST /api/mercadopago/webhook
- * Receives notifications from Mercado Pago
+ * Verifies x-signature when MP_WEBHOOK_SECRET is configured, then checks MP API and grants idempotently.
  */
 mercadoPagoRouter.post("/webhook", async (req: Request, res: Response) => {
   try {
-    const { type, data, action } = req.body;
-    console.log("[MercadoPago Webhook Recebido]", { type, action, dataId: data?.id });
+    const { type, data, action } = req.body || {};
+    const paymentId = String(data?.id || req.query["data.id"] || req.query.id || "");
 
-    // Respond quickly to acknowledge notification
+    if (paymentId && !verifyMercadoPagoWebhookSignature(req, paymentId)) {
+      logSecurityEvent({
+        level: "critical",
+        event: "mp_webhook_invalid_signature",
+        ip: getClientIp(req),
+        path: req.path,
+        method: req.method,
+        status: 401,
+        detail: { paymentId },
+      });
+      return res.status(401).json({ erro: "Assinatura do webhook inválida." });
+    }
+
     res.status(200).send("OK");
 
-    const paymentId = data?.id || req.query["data.id"] || req.query.id;
     if (paymentId && (type === "payment" || action?.startsWith("payment."))) {
       const token = getApiBearerToken();
-      if (token) {
-        const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (mpRes.ok) {
-          const paymentData: any = await mpRes.json();
-          console.log(`[MercadoPago Webhook] Pagamento ${paymentId} status: ${paymentData.status}`);
-          const record = recentTransactions.get(String(paymentId));
-          if (record) {
-            record.status = paymentData.status;
-          } else {
-            recentTransactions.set(String(paymentId), {
-              id: String(paymentId),
-              type: "pix",
-              planId: paymentData.metadata?.plan_id || "anual",
-              planName: paymentData.metadata?.plan_id || "anual",
-              price: Number(paymentData.transaction_amount) || 0,
-              userEmail: paymentData.payer?.email,
-              status: paymentData.status === "approved" ? "approved" : "pending",
-              createdAt: paymentData.date_created || new Date().toISOString(),
+      if (!token) return;
+
+      const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!mpRes.ok) return;
+
+      const paymentData: any = await mpRes.json();
+      const record = recentTransactions.get(paymentId);
+      if (record) {
+        record.status = paymentData.status;
+      }
+
+      if (paymentData.status === "approved") {
+        const extRef = String(paymentData.external_reference || "");
+        const [refOwner, refPlan] = extRef.includes("|") ? extRef.split("|") : ["", ""];
+        const planIdRaw = String(paymentData.metadata?.plan_id || refPlan || "mensal").toLowerCase();
+        const planCfg = resolveAuthoritativePlan(planIdRaw);
+        const amount = Number(paymentData.transaction_amount || 0);
+
+        if (planCfg && amount + 0.05 >= planCfg.price) {
+          const uid =
+            String(paymentData.metadata?.user_uid || "") ||
+            (refOwner && refOwner !== "anon" ? refOwner : "");
+          const email = String(paymentData.metadata?.user_email || paymentData.payer?.email || "").toLowerCase();
+
+          if (uid || email) {
+            recordActivatedSubscription({
+              paymentId,
+              uid: uid || `email:${email}`,
+              email,
+              planId: planCfg.id,
+              provider: "mercadopago",
+              amount,
+            });
+            logSecurityEvent({
+              level: "info",
+              event: "mp_payment_activated_webhook",
+              actor: uid || maskEmail(email),
+              ip: getClientIp(req),
+              path: req.path,
+              method: req.method,
+              status: 200,
+              detail: { paymentId, planId: planCfg.id, amount },
             });
           }
         }

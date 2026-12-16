@@ -17,6 +17,7 @@ import {
 import Markdown from 'react-markdown';
 import { motion } from 'motion/react';
 import AudioTranscriber from './AudioTranscriber';
+import { authFetch } from '../utils/authFetch';
 
 interface Message {
   id: string;
@@ -111,7 +112,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
 
     const iniciarComContexto = async () => {
       try {
-        const res = await fetch('/api/chat/conversas', {
+        const res = await authFetch('/api/chat/conversas', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ titulo: 'Dúvida Treino Rápido' }),
@@ -145,7 +146,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
   const carregarConversas = async (preferredId?: number) => {
     try {
       setCarregandoConversas(true);
-      const res = await fetch('/api/chat/conversas');
+      const res = await authFetch('/api/chat/conversas');
       if (!res.ok) return;
       const data = await res.json();
       const list: ConversaItem[] = data.conversas || [];
@@ -175,7 +176,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
       setActiveConversaId(cid);
       localStorage.setItem('gabarita_conversa_id', String(cid));
 
-      const res = await fetch(`/api/chat/conversas/${cid}/mensagens`);
+      const res = await authFetch(`/api/chat/conversas/${cid}/mensagens`);
       if (!res.ok) return;
 
       const data = await res.json();
@@ -199,7 +200,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
 
   const novaConversa = async () => {
     try {
-      const res = await fetch('/api/chat/conversas', {
+      const res = await authFetch('/api/chat/conversas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ titulo: 'Nova conversa' })
@@ -228,7 +229,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
 
     try {
       const cidToDelete = activeConversaId;
-      await fetch(`/api/chat/conversas/${cidToDelete}`, { method: 'DELETE' });
+      await authFetch(`/api/chat/conversas/${cidToDelete}`, { method: 'DELETE' });
 
       const restantes = conversas.filter(c => c.id !== cidToDelete);
       setConversas(restantes);
@@ -280,7 +281,7 @@ export default function ChatWithAI({ initialPrompt, onPromptConsumed }: ChatWith
     setLoading(true);
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await authFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

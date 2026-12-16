@@ -31,6 +31,7 @@ import {
   WeeklyStudyDay,
   WeeklyStudySlot
 } from '../services/planejamentoSemanalService';
+import { authFetch } from '../utils/authFetch';
 
 export interface CronogramaSemana {
   week: number;
@@ -131,16 +132,7 @@ export const PlanejamentoSemanalView: React.FC<PlanejamentoSemanalViewProps> = (
 
     // Tenta carregar do backend
     try {
-      const headers: Record<string, string> = {};
-      try {
-        const sessao = localStorage.getItem('vestibularpro_session_user');
-        if (sessao) {
-          const u = JSON.parse(sessao);
-          if (u.uid) headers['x-usuario-id'] = u.uid;
-        }
-      } catch (_) {}
-
-      const res = await fetch('/api/cronograma', { headers });
+      const res = await authFetch('/api/cronograma');
       if (res.ok) {
         const data = await res.json();
         if (data.existe && Array.isArray(data.cronograma?.semanas) && data.cronograma.semanas.length > 0) {
@@ -167,7 +159,7 @@ export const PlanejamentoSemanalView: React.FC<PlanejamentoSemanalViewProps> = (
     // Se ainda não existir, gera plano base com IA
     if (!semanasCarregadas || semanasCarregadas.length === 0) {
       try {
-        const r = await fetch('/api/gemini/study-plan', {
+        const r = await authFetch('/api/gemini/study-plan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ weakSubjects: plano?.pioresMaterias || [], upcomingExams: plano?.vestibulares || ['ENEM'], weeks: 8 })
@@ -212,18 +204,9 @@ export const PlanejamentoSemanalView: React.FC<PlanejamentoSemanalViewProps> = (
     } catch (_) {}
 
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      try {
-        const sessao = localStorage.getItem('vestibularpro_session_user');
-        if (sessao) {
-          const u = JSON.parse(sessao);
-          if (u.uid) headers['x-usuario-id'] = u.uid;
-        }
-      } catch (_) {}
-
-      const res = await fetch('/api/cronograma', {
+      const res = await authFetch('/api/cronograma', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cronograma: semanas })
       });
 
@@ -250,7 +233,7 @@ export const PlanejamentoSemanalView: React.FC<PlanejamentoSemanalViewProps> = (
     setFeedbackStatus({ tipo: 'info', mensagem: `Regenerando Semana ${alvo.week} com IA...` });
 
     try {
-      const res = await fetch('/api/cronograma/regenerar-semana', {
+      const res = await authFetch('/api/cronograma/regenerar-semana', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -283,7 +266,7 @@ export const PlanejamentoSemanalView: React.FC<PlanejamentoSemanalViewProps> = (
     setFeedbackStatus({ tipo: 'info', mensagem: 'Gerando roteiro completo de 8 semanas com IA...' });
 
     try {
-      const r = await fetch('/api/gemini/study-plan', {
+      const r = await authFetch('/api/gemini/study-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

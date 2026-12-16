@@ -1,4 +1,5 @@
 import { Vestibular } from "../types";
+import { authFetch } from "../utils/authFetch";
 
 export interface Question {
   id: string;
@@ -57,7 +58,7 @@ async function generateQuestionsInternal(
      `${subject}${config.topics && config.topics.length > 0 ? ` (Tópicos específicos: ${config.topics.join(", ")})` : ""}: ${config.count} questões, dificuldade ${config.difficulty}`
   ).join(", ");
 
-  const res = await fetch('/api/gemini/questions', {
+  const res = await authFetch('/api/gemini/questions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ vestibular, style, subjectPrompt }),
@@ -104,7 +105,7 @@ export async function generateDetailedEssayTheme(
     .join("\n");
 
   try {
-    const res = await fetch('/api/gemini/essay-theme', {
+    const res = await authFetch('/api/gemini/essay-theme', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -239,7 +240,7 @@ async function generateStudyMaterialInternal(
   subject: string,
   topics: string[]
 ): Promise<StudyMaterial[]> {
-  const res = await fetch('/api/gemini/study-material', {
+  const res = await authFetch('/api/gemini/study-material', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ vestibular, subject, topics }),
@@ -265,7 +266,7 @@ export async function generateStudyPlan(
   upcomingExams: string[],
   weeks: number = 4
 ): Promise<StudyPlan[]> {
-  const res = await fetch('/api/gemini/study-plan', {
+  const res = await authFetch('/api/gemini/study-plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ weakSubjects, upcomingExams, weeks }),
@@ -351,7 +352,7 @@ export async function corrigirRedacaoCorrigeBot(
   propostaNumero?: number,
   usuarioId?: string
 ): Promise<EssayAnalysis> {
-  const res = await fetch('/api/redacao/corrigir', {
+  const res = await authFetch('/api/redacao/corrigir', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -444,7 +445,7 @@ export async function analyzeEssayFromImage(
   const base64Image = await toBase64(imageFile);
   const criteria = vestibularCriteria[vestibular] || "";
 
-  const res = await fetch('/api/gemini/analyze-essay-image', {
+  const res = await authFetch('/api/gemini/analyze-essay-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -471,7 +472,7 @@ export async function analyzeEssay(
 ): Promise<EssayAnalysis> {
   const criteria = vestibularCriteria[vestibular] || "";
 
-  const res = await fetch('/api/gemini/analyze-essay', {
+  const res = await authFetch('/api/gemini/analyze-essay', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -501,7 +502,7 @@ export interface DailyStudyTip {
 
 export async function getDailyStudyTip(vestibular: string = 'ENEM'): Promise<DailyStudyTip> {
   try {
-    const res = await fetch('/api/gemini/study-tip', {
+    const res = await authFetch('/api/gemini/study-tip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ vestibular }),

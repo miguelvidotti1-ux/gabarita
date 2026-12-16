@@ -79,6 +79,9 @@ export const LatexText: React.FC<LatexTextProps> = ({ text, className = '' }) =>
           displayMode,
           throwOnError: false,
           strict: false,
+          trust: false,
+          maxSize: 10,
+          maxExpand: 100,
         });
 
         return displayMode ? (

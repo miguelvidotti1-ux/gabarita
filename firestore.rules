@@ -1,369 +1,625 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // Collection: users
-    // Document ID: userId
-    // Fields:
-    //   - uid: string (required)
-    //   - email: string (required)
-    //   - displayName: string
-    //   - role: string (admin/user)
-    //   - createdAt: string (date-time)
-    //
-    // Collection: exams
-    // Document ID: examId
-    // Fields:
-    //   - id: string (required)
-    //   - name: string (required)
-    //   - year: integer (required)
-    //   - description: string
-    //
-    // Collection: exams/{examId}/questions
-    // Document ID: questionId
-    // Fields:
-    //   - id: string (required)
-    //   - examId: string
-    //   - subject: string
-    //   - topic: string
-    //   - text: string (required)
-    //   - options: array (required)
-    //   - correctOption: integer (required)
-    //   - explanation: string
-    //   - isOriginal: boolean
-    //
-    // Collection: essayThemes
-    // Document ID: themeId
-    // Fields:
-    //   - id: string (required)
-    //   - examId: string
-    //   - year: integer
-    //   - theme: string (required)
-    //   - description: string
-    //
-    // Collection: users/{userId}/progress
-    // Document ID: progressId
-    // Fields:
-    //   - userId: string (required)
-    //   - examId: string (required)
-    //   - score: number (required)
-    //   - completedAt: string (date-time)
-    //
-    // Collection: users/{userId}/subject_performance
-    // Document ID: subject
-    // Fields:
-    //   - userId: string (required)
-    //   - subject: string (required)
-    //   - totalQuestions: number (required)
-    //   - correctQuestions: number (required)
-    //   - percentage: number (required)
-    //
-    // Collection: quiz_results
-    // Document ID: resultId
-    // Fields:
-    //   - userId: string (required)
-    //   - score: number (required)
-    //   - totalQuestions: number (required)
-    //   - percentage: number (required)
-    //   - questions: array (required)
-    //   - timestamp: timestamp (required)
-    //
-    // Collection: users/{userId}/goals
-    // Document ID: subject
-    // Fields:
-    //   - userId: string (required)
-    //   - subject: string (required)
-    //   - targetAccuracy: number (required)
-    //   - targetHours: number (required)
-    //
-    // ===============================================================
+    // 1. Global Safety Net (Default Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
-    // Helper Functions
-    function isAuthenticated() {
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDocKey(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && !id.matches('.*/.*');
+    }
+
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isAdmin() {
-      return isAuthenticated() &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
-          (request.auth.token.email == "miguelvidotti1@gmail.com" && request.auth.token.email_verified == true));
+      return isSignedIn() && (
+        (
+          request.auth.token.email == 'miguelvidotti1@gmail.com' &&
+          request.auth.token.email_verified == true
+        ) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
     }
 
-    function isRecent(ts) {
-      return ts is timestamp && ts > request.time - duration.value(5, 'm') && ts <= request.time;
-    }
-
+    // 3. Entity Validation Blueprints
     function isValidUser(data) {
-      return (!('uid' in data) || (data.uid is string && data.uid.size() < 128)) &&
-             (!('email' in data) || (data.email is string && data.email.size() < 256)) &&
-             (!('displayName' in data) || (data.displayName is string && data.displayName.size() < 128)) &&
-             (!('role' in data) || (data.role in ['admin', 'user'])) &&
-             (!('createdAt' in data) || (data.createdAt is string)) &&
-             (!('bio' in data) || (data.bio is string && data.bio.size() < 2000)) &&
+      return data.keys().hasOnly([
+               'uid', 'email', 'displayName', 'bio', 'dailyGoalMinutes', 'photoUrl',
+               'avatarColor', 'vestibulares', 'focusAreas', 'notifications',
+               'frame', 'badge', 'themeColor', 'performance',
+               'totalResolvedQuestions', 'totalCorrectQuestions', 'simulatedCount',
+               'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus',
+               'paymentProvider', 'paymentId', 'createdAt', 'updatedAt'
+             ]) &&
+             (!('uid' in data) || (data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128)) &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 256)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 128)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 2000)) &&
              (!('dailyGoalMinutes' in data) || (data.dailyGoalMinutes is number && data.dailyGoalMinutes >= 0 && data.dailyGoalMinutes <= 1440)) &&
-             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() < 10000000)) &&
-             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() < 64)) &&
-             (!('vestibulares' in data) || (data.vestibulares is list && data.vestibulares.size() <= 30)) &&
-             (!('focusAreas' in data) || (data.focusAreas is list && data.focusAreas.size() <= 30)) &&
-             (!('notifications' in data) || (data.notifications is map)) &&
-             (!('frame' in data) || (data.frame is string && data.frame.size() < 64)) &&
-             (!('badge' in data) || (data.badge is string && data.badge.size() < 64)) &&
-             (!('themeColor' in data) || (data.themeColor is string && data.themeColor.size() < 64)) &&
-             (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() < 64)) &&
-             (!('planUpdatedAt' in data) || (data.planUpdatedAt is string && data.planUpdatedAt.size() < 128)) &&
-             (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() < 64)) &&
-             (!('paymentProvider' in data) || (data.paymentProvider is string && data.paymentProvider.size() < 64)) &&
-             (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() < 128)) &&
-             (!('updatedAt' in data) || (data.updatedAt is string));
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 2000000)) &&
+             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 64)) &&
+             (!('vestibulares' in data) || (data.vestibulares is list && data.vestibulares.size() <= 30 && (data.vestibulares.size() == 0 || data.vestibulares[0] is string))) &&
+             (!('focusAreas' in data) || (data.focusAreas is list && data.focusAreas.size() <= 30 && (data.focusAreas.size() == 0 || data.focusAreas[0] is string))) &&
+             (!('notifications' in data) || (data.notifications is map && data.notifications.keys().size() <= 20)) &&
+             (!('frame' in data) || (data.frame is string && data.frame.size() <= 64)) &&
+             (!('badge' in data) || (data.badge is string && data.badge.size() <= 64)) &&
+             (!('themeColor' in data) || (data.themeColor is string && data.themeColor.size() <= 64)) &&
+             (!('performance' in data) || (data.performance is map && data.performance.keys().size() <= 50)) &&
+             (!('totalResolvedQuestions' in data) || (data.totalResolvedQuestions is number && data.totalResolvedQuestions >= 0)) &&
+             (!('totalCorrectQuestions' in data) || (data.totalCorrectQuestions is number && data.totalCorrectQuestions >= 0)) &&
+             (!('simulatedCount' in data) || (data.simulatedCount is number && data.simulatedCount >= 0)) &&
+             (!('role' in data) || (data.role in ['admin', 'user'])) &&
+             (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64)) &&
+             (!('planUpdatedAt' in data) || (data.planUpdatedAt is string && data.planUpdatedAt.size() <= 128)) &&
+             (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 64)) &&
+             (!('paymentProvider' in data) || (data.paymentProvider is string && data.paymentProvider.size() <= 64)) &&
+             (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 128)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 128));
+    }
+
+    function hasNoPrivilegedUserFields(data) {
+      return (!('role' in data) || data.role == 'user') &&
+             !('activePlanId' in data) &&
+             !('planUpdatedAt' in data) &&
+             !('paymentStatus' in data) &&
+             !('paymentProvider' in data) &&
+             !('paymentId' in data);
     }
 
     function isValidExam(data) {
       return data.keys().hasAll(['id', 'name', 'year']) &&
-             data.id is string && data.id.size() < 64 &&
-             data.name is string && data.name.size() < 128 &&
+             data.keys().hasOnly(['id', 'name', 'year', 'description']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 128 &&
              data.year is int &&
-             (!('description' in data) || (data.description is string && data.description.size() < 1000));
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000));
     }
 
     function isValidQuestion(data) {
       return data.keys().hasAll(['id', 'text', 'options', 'correctOption']) &&
-             data.id is string && data.id.size() < 64 &&
-             data.text is string && data.text.size() < 5000 &&
-             data.options is list && data.options.size() == 5 &&
+             data.keys().hasOnly(['id', 'examId', 'subject', 'topic', 'text', 'options', 'correctOption', 'explanation', 'isOriginal']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.text is string && data.text.size() > 0 && data.text.size() <= 5000 &&
+             data.options is list && data.options.size() == 5 && data.options[0] is string &&
              data.correctOption is int && data.correctOption >= 0 && data.correctOption <= 4 &&
-             (!('explanation' in data) || (data.explanation is string && data.explanation.size() < 2000)) &&
-             (!('subject' in data) || (data.subject is string && data.subject.size() < 128)) &&
-             (!('topic' in data) || (data.topic is string && data.topic.size() < 128));
+             (!('examId' in data) || (data.examId is string && data.examId.size() <= 64)) &&
+             (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000)) &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 128)) &&
+             (!('topic' in data) || (data.topic is string && data.topic.size() <= 128)) &&
+             (!('isOriginal' in data) || data.isOriginal is bool);
     }
 
     function isValidEssayTheme(data) {
       return data.keys().hasAll(['id', 'theme']) &&
-             data.id is string && data.id.size() < 64 &&
-             data.theme is string && data.theme.size() < 512 &&
-             (!('description' in data) || (data.description is string && data.description.size() < 2000));
+             data.keys().hasOnly(['id', 'examId', 'year', 'theme', 'description']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.theme is string && data.theme.size() > 0 && data.theme.size() <= 512 &&
+             (!('examId' in data) || (data.examId is string && data.examId.size() <= 64)) &&
+             (!('year' in data) || data.year is int) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000));
     }
 
-    function isValidProgress(data) {
+    function isValidVestibularEvent(data) {
+      return data.keys().hasAll(['id', 'name', 'institution', 'date']) &&
+             data.keys().hasOnly(['id', 'name', 'institution', 'date', 'notes', 'alertDaysBefore', 'localDeProva', 'enderecoDeProva', 'dicasTransporte', 'oficial']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 160 &&
+             data.institution is string && data.institution.size() > 0 && data.institution.size() <= 128 &&
+             data.date is string && data.date.size() > 0 && data.date.size() <= 64 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('alertDaysBefore' in data) || (data.alertDaysBefore is number && data.alertDaysBefore >= 0 && data.alertDaysBefore <= 365)) &&
+             (!('localDeProva' in data) || (data.localDeProva is string && data.localDeProva.size() <= 256)) &&
+             (!('enderecoDeProva' in data) || (data.enderecoDeProva is string && data.enderecoDeProva.size() <= 512)) &&
+             (!('dicasTransporte' in data) || (data.dicasTransporte is string && data.dicasTransporte.size() <= 1000)) &&
+             (!('oficial' in data) || data.oficial is bool);
+    }
+
+    function isValidWeeklyChallenge(data) {
+      return data.keys().hasAll(['id', 'semana', 'dataInicio', 'dataFim', 'questoes', 'ativo']) &&
+             data.keys().hasOnly(['id', 'semana', 'dataInicio', 'dataFim', 'questoes', 'ativo']) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.semana is int && data.semana >= 1 &&
+             data.dataInicio is string && data.dataInicio.size() <= 64 &&
+             data.dataFim is string && data.dataFim.size() <= 64 &&
+             data.questoes is list && data.questoes.size() > 0 && data.questoes.size() <= 50 && data.questoes[0] is map &&
+             data.ativo is bool;
+    }
+
+    function isValidWeeklyParticipation(data) {
+      return data.keys().hasAll(['usuarioId', 'usuarioNome', 'desafioId', 'pontos', 'respostas', 'dataParticipacao']) &&
+             data.keys().hasOnly(['usuarioId', 'usuarioNome', 'desafioId', 'pontos', 'respostas', 'dataParticipacao', 'nivel']) &&
+             data.usuarioId is string && data.usuarioId == request.auth.uid &&
+             data.usuarioNome is string && data.usuarioNome.size() > 0 && data.usuarioNome.size() <= 128 &&
+             data.desafioId is string && data.desafioId.size() > 0 && data.desafioId.size() <= 128 &&
+             data.pontos is number && data.pontos >= 0 && data.pontos <= 200 &&
+             data.respostas is list && data.respostas.size() <= 50 && (data.respostas.size() == 0 || data.respostas[0] is map) &&
+             data.dataParticipacao is string && data.dataParticipacao.size() <= 64 &&
+             (!('nivel' in data) || (data.nivel in ['facil', 'medio', 'dificil']));
+    }
+
+    function isValidUserAchievement(data, userId) {
+      return data.keys().hasAll(['usuarioId', 'conquistasLiberadas']) &&
+             data.keys().hasOnly(['usuarioId', 'conquistasLiberadas', 'metasCompletas', 'totalHorasEstudo', 'diasConsecutivos', 'tarefasConcluidas']) &&
+             data.usuarioId is string && data.usuarioId == userId &&
+             data.conquistasLiberadas is list && data.conquistasLiberadas.size() <= 200 && (data.conquistasLiberadas.size() == 0 || data.conquistasLiberadas[0] is map) &&
+             (!('metasCompletas' in data) || (data.metasCompletas is number && data.metasCompletas >= 0)) &&
+             (!('totalHorasEstudo' in data) || (data.totalHorasEstudo is number && data.totalHorasEstudo >= 0)) &&
+             (!('diasConsecutivos' in data) || (data.diasConsecutivos is number && data.diasConsecutivos >= 0)) &&
+             (!('tarefasConcluidas' in data) || (data.tarefasConcluidas is number && data.tarefasConcluidas >= 0));
+    }
+
+    function isValidProgress(data, userId) {
       return data.keys().hasAll(['userId', 'examId', 'score']) &&
-             data.userId is string && data.userId == request.auth.uid &&
-             data.examId is string && data.examId.size() < 64 &&
-             data.score is number && data.score >= 0;
+             data.keys().hasOnly(['userId', 'examId', 'score', 'completedAt']) &&
+             data.userId is string && data.userId == userId &&
+             data.examId is string && data.examId.size() > 0 && data.examId.size() <= 64 &&
+             data.score is number && data.score >= 0 &&
+             (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64));
     }
 
-    function isValidSubjectPerformance(data) {
+    function isValidSubjectPerformance(data, userId) {
       return data.keys().hasAll(['userId', 'subject', 'totalQuestions', 'correctQuestions', 'percentage']) &&
-             data.userId is string && data.userId == request.auth.uid &&
-             data.subject is string && data.subject.size() < 128 &&
+             data.keys().hasOnly(['userId', 'subject', 'totalQuestions', 'correctQuestions', 'percentage']) &&
+             data.userId is string && data.userId == userId &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 128 &&
              data.totalQuestions is number && data.totalQuestions >= 0 &&
              data.correctQuestions is number && data.correctQuestions >= 0 &&
              data.percentage is number && data.percentage >= 0 && data.percentage <= 100;
     }
 
-    function isValidGoal(data) {
-      return data.keys().hasAll(['userId', 'subject', 'targetAccuracy', 'targetHours']) &&
-             data.userId is string && data.userId == request.auth.uid &&
-             data.subject is string && data.subject.size() < 128 &&
-             data.targetAccuracy is number && data.targetAccuracy >= 0 && data.targetAccuracy <= 100 &&
-             data.targetHours is number && data.targetHours >= 0;
+    function isValidGoal(data, userId) {
+      return data.keys().hasOnly([
+               'userId', 'usuarioId', 'id', 'subject', 'targetAccuracy', 'targetHours',
+               'descricao', 'objetivo', 'progresso', 'tipo', 'dataCriacao', 'dataConclusao', 'concluida'
+             ]) &&
+             (
+               ('userId' in data && data.userId == userId && 'subject' in data && data.subject is string && data.subject.size() <= 128) ||
+               ('usuarioId' in data && data.usuarioId == userId && 'descricao' in data && data.descricao is string && data.descricao.size() <= 500)
+             ) &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+             (!('targetAccuracy' in data) || (data.targetAccuracy is number && data.targetAccuracy >= 0 && data.targetAccuracy <= 100)) &&
+             (!('targetHours' in data) || (data.targetHours is number && data.targetHours >= 0)) &&
+             (!('objetivo' in data) || (data.objetivo is number && data.objetivo >= 0)) &&
+             (!('progresso' in data) || (data.progresso is number && data.progresso >= 0)) &&
+             (!('tipo' in data) || (data.tipo is string && data.tipo.size() <= 64)) &&
+             (!('dataCriacao' in data) || (data.dataCriacao is string && data.dataCriacao.size() <= 64)) &&
+             (!('dataConclusao' in data) || data.dataConclusao == null || (data.dataConclusao is string && data.dataConclusao.size() <= 64)) &&
+             (!('concluida' in data) || data.concluida is bool);
     }
 
-    function isValidCardInteraction(data) {
+    function isValidCardInteraction(data, userId) {
       return data.keys().hasAll(['userId', 'cardId', 'trailId', 'status', 'updatedAt']) &&
-             data.userId is string && data.userId == request.auth.uid &&
-             data.cardId is string && data.cardId.size() < 128 &&
-             data.trailId is string && data.trailId.size() < 128 &&
+             data.keys().hasOnly(['userId', 'cardId', 'trailId', 'status', 'updatedAt']) &&
+             data.userId is string && data.userId == userId &&
+             data.cardId is string && data.cardId.size() > 0 && data.cardId.size() <= 128 &&
+             data.trailId is string && data.trailId.size() > 0 && data.trailId.size() <= 128 &&
              data.status is string && data.status in ['seen', 'review'] &&
-             data.updatedAt is string;
+             data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
-    function isValidCustomTrail(data) {
+    function isValidQuestionnaire(data, userId) {
+      return data.keys().hasOnly(['userId', 'vestibulares', 'previousExams', 'studyMethod', 'dailyHours', 'easySubjects', 'hardSubjects', 'source']) &&
+             (!('userId' in data) || data.userId == userId) &&
+             (!('vestibulares' in data) || (data.vestibulares is list && data.vestibulares.size() <= 30 && (data.vestibulares.size() == 0 || data.vestibulares[0] is string))) &&
+             (!('previousExams' in data) || (data.previousExams is list && data.previousExams.size() <= 20 && (data.previousExams.size() == 0 || data.previousExams[0] is map))) &&
+             (!('studyMethod' in data) || (data.studyMethod is string && data.studyMethod.size() <= 256)) &&
+             (!('dailyHours' in data) || (data.dailyHours is number && data.dailyHours >= 0 && data.dailyHours <= 24)) &&
+             (!('easySubjects' in data) || (data.easySubjects is list && data.easySubjects.size() <= 30 && (data.easySubjects.size() == 0 || data.easySubjects[0] is string))) &&
+             (!('hardSubjects' in data) || (data.hardSubjects is list && data.hardSubjects.size() <= 30 && (data.hardSubjects.size() == 0 || data.hardSubjects[0] is string))) &&
+             (!('source' in data) || (data.source is string && data.source.size() <= 256));
+    }
+
+    function isValidCustomTrail(data, userId) {
       return data.keys().hasAll(['id', 'userId', 'title', 'category', 'color_theme', 'cards', 'createdAt']) &&
              data.keys().hasOnly(['id', 'userId', 'title', 'description', 'category', 'color_theme', 'cards', 'createdAt']) &&
-             data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
-             data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.id) &&
+             data.userId is string && data.userId == userId &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
              data.category is string && data.category.size() > 0 && data.category.size() <= 64 &&
              data.color_theme is string && data.color_theme.size() > 0 && data.color_theme.size() <= 32 &&
-             data.cards is list && data.cards.size() > 0 && data.cards.size() <= 50 &&
-             data.cards[0] is map &&
+             data.cards is list && data.cards.size() > 0 && data.cards.size() <= 50 && data.cards[0] is map &&
              data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidQuizResult(data) {
-      return data.keys().hasAll(['userId', 'score', 'totalQuestions', 'percentage', 'questions', 'timestamp']) &&
+      return data.keys().hasAll(['userId', 'score', 'totalQuestions']) &&
+             data.keys().hasOnly(['userId', 'vestibular', 'score', 'totalQuestions', 'percentage', 'isFullExam', 'subjectStats', 'questions', 'createdAt', 'timestamp']) &&
              data.userId is string && data.userId == request.auth.uid &&
              data.score is number && data.score >= 0 &&
-             data.totalQuestions is number && data.totalQuestions > 0 &&
-             data.percentage is number && data.percentage >= 0 && data.percentage <= 100 &&
-             data.questions is list && data.questions.size() < 200 &&
-             data.timestamp is timestamp;
+             data.totalQuestions is number && data.totalQuestions > 0 && data.totalQuestions <= 200 &&
+             (!('vestibular' in data) || (data.vestibular is string && data.vestibular.size() <= 64)) &&
+             (!('percentage' in data) || (data.percentage is number && data.percentage >= 0 && data.percentage <= 100)) &&
+             (!('isFullExam' in data) || data.isFullExam is bool) &&
+             (!('subjectStats' in data) || (data.subjectStats is map && data.subjectStats.keys().size() <= 30)) &&
+             (!('questions' in data) || (data.questions is list && data.questions.size() <= 200 && (data.questions.size() == 0 || data.questions[0] is map))) &&
+             (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is string) &&
+             (!('timestamp' in data) || data.timestamp is timestamp || data.timestamp is string);
     }
 
     function isValidEssay(data) {
       return data.keys().hasAll(['userId', 'theme', 'essayText', 'status', 'timestamp']) &&
+             data.keys().hasOnly([
+               'userId', 'banca', 'banca_nome', 'theme', 'essayText', 'generalCorrection',
+               'parecer_geral', 'competencies', 'grade', 'nota_final', 'conceito_geral',
+               'zerada', 'motivo_zeramento', 'pontos_fortes', 'pontos_melhoria',
+               'sugestao_proposta_intervencao', 'status', 'timestamp'
+             ]) &&
              data.userId is string && data.userId == request.auth.uid &&
-             data.theme is string && data.theme.size() < 512 &&
-             data.essayText is string && data.essayText.size() < 10000 &&
+             data.theme is string && data.theme.size() > 0 && data.theme.size() <= 512 &&
+             data.essayText is string && data.essayText.size() > 0 && data.essayText.size() <= 15000 &&
              data.status is string && data.status in ['draft', 'corrected'] &&
              data.timestamp is timestamp &&
-             (!('generalCorrection' in data) || (data.generalCorrection is string && data.generalCorrection.size() < 5000)) &&
-             (!('competencies' in data) || (data.competencies is list && data.competencies.size() <= 5)) &&
-             (!('grade' in data) || (data.grade is number && data.grade >= 0 && data.grade <= 1000));
+             (!('banca' in data) || (data.banca is string && data.banca.size() <= 64)) &&
+             (!('banca_nome' in data) || (data.banca_nome is string && data.banca_nome.size() <= 128)) &&
+             (!('generalCorrection' in data) || (data.generalCorrection is string && data.generalCorrection.size() <= 8000)) &&
+             (!('parecer_geral' in data) || data.parecer_geral == null || (data.parecer_geral is string && data.parecer_geral.size() <= 8000)) &&
+             (!('competencies' in data) || (data.competencies is list && data.competencies.size() <= 10 && (data.competencies.size() == 0 || data.competencies[0] is map))) &&
+             (!('grade' in data) || data.grade == null || (data.grade is number && data.grade >= 0 && data.grade <= 1000)) &&
+             (!('nota_final' in data) || data.nota_final == null || (data.nota_final is number && data.nota_final >= 0 && data.nota_final <= 1000)) &&
+             (!('conceito_geral' in data) || data.conceito_geral == null || (data.conceito_geral is string && data.conceito_geral.size() <= 128)) &&
+             (!('zerada' in data) || data.zerada is bool) &&
+             (!('motivo_zeramento' in data) || data.motivo_zeramento == null || (data.motivo_zeramento is string && data.motivo_zeramento.size() <= 1000)) &&
+             (!('pontos_fortes' in data) || (data.pontos_fortes is list && data.pontos_fortes.size() <= 20 && (data.pontos_fortes.size() == 0 || data.pontos_fortes[0] is string))) &&
+             (!('pontos_melhoria' in data) || (data.pontos_melhoria is list && data.pontos_melhoria.size() <= 20 && (data.pontos_melhoria.size() == 0 || data.pontos_melhoria[0] is string))) &&
+             (!('sugestao_proposta_intervencao' in data) || data.sugestao_proposta_intervencao == null || (data.sugestao_proposta_intervencao is string && data.sugestao_proposta_intervencao.size() <= 4000));
     }
 
-    // Rules
+    function isValidSisuNotas(data, userId) {
+      return data.keys().hasAll(['userId', 'edicao', 'notas']) &&
+             data.keys().hasOnly(['userId', 'edicao', 'notas', 'treineiro', 'origem', 'atualizadoEm']) &&
+             data.userId is string && data.userId == userId &&
+             data.edicao is int && data.edicao >= 2009 && data.edicao <= 2050 &&
+             data.notas is map && data.notas.keys().hasAll(['LC', 'CH', 'CN', 'MT', 'RED']) &&
+             data.notas.keys().hasOnly(['LC', 'CH', 'CN', 'MT', 'RED']) &&
+             (!('treineiro' in data) || data.treineiro is bool) &&
+             (!('origem' in data) || (data.origem is string && data.origem.size() <= 64)) &&
+             (!('atualizadoEm' in data) || (data.atualizadoEm is string && data.atualizadoEm.size() <= 64));
+    }
+
+    function isValidSisuPerfil(data, userId) {
+      return data.keys().hasAll(['userId']) &&
+             data.keys().hasOnly(['userId', 'modalidade', 'questionario', 'atualizadoEm']) &&
+             data.userId is string && data.userId == userId &&
+             (!('modalidade' in data) || (data.modalidade is string && data.modalidade.size() <= 64)) &&
+             (!('questionario' in data) || (data.questionario is map && data.questionario.keys().size() <= 30)) &&
+             (!('atualizadoEm' in data) || (data.atualizadoEm is string && data.atualizadoEm.size() <= 64));
+    }
+
+    function isValidSisuSimulacao(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'criadoEm', 'curso1Id']) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'criadoEm', 'curso1Id', 'curso1Nome', 'curso1Ies',
+               'curso2Id', 'curso2Nome', 'curso2Ies', 'modalidade', 'edicaoUsada',
+               'notaFinalOpcao1', 'notaFinalOpcao2', 'chanceOpcao1', 'chanceOpcao2', 'cumpreBonus'
+             ]) &&
+             isValidId(data.id) &&
+             data.userId is string && data.userId == userId &&
+             data.criadoEm is string && data.criadoEm.size() <= 64 &&
+             data.curso1Id is string && data.curso1Id.size() <= 128 &&
+             (!('curso1Nome' in data) || (data.curso1Nome is string && data.curso1Nome.size() <= 256)) &&
+             (!('curso1Ies' in data) || (data.curso1Ies is string && data.curso1Ies.size() <= 64)) &&
+             (!('curso2Id' in data) || (data.curso2Id is string && data.curso2Id.size() <= 128)) &&
+             (!('curso2Nome' in data) || (data.curso2Nome is string && data.curso2Nome.size() <= 256)) &&
+             (!('curso2Ies' in data) || (data.curso2Ies is string && data.curso2Ies.size() <= 64)) &&
+             (!('modalidade' in data) || (data.modalidade is string && data.modalidade.size() <= 64)) &&
+             (!('edicaoUsada' in data) || data.edicaoUsada == null || data.edicaoUsada is int) &&
+             (!('notaFinalOpcao1' in data) || data.notaFinalOpcao1 is number) &&
+             (!('notaFinalOpcao2' in data) || data.notaFinalOpcao2 is number) &&
+             (!('chanceOpcao1' in data) || (data.chanceOpcao1 is string && data.chanceOpcao1.size() <= 64)) &&
+             (!('chanceOpcao2' in data) || (data.chanceOpcao2 is string && data.chanceOpcao2.size() <= 64)) &&
+             (!('cumpreBonus' in data) || data.cumpreBonus is bool);
+    }
+
+    function isValidSisuFavorito(data) {
+      return data.keys().hasAll(['cursoId', 'cursoNome']) &&
+             data.keys().hasOnly(['cursoId', 'cursoNome', 'iesSigla', 'uf', 'adicionadoEm']) &&
+             data.cursoId is string && data.cursoId.size() > 0 && data.cursoId.size() <= 128 &&
+             data.cursoNome is string && data.cursoNome.size() > 0 && data.cursoNome.size() <= 256 &&
+             (!('iesSigla' in data) || (data.iesSigla is string && data.iesSigla.size() <= 64)) &&
+             (!('uf' in data) || (data.uf is string && data.uf.size() <= 16)) &&
+             (!('adicionadoEm' in data) || (data.adicionadoEm is string && data.adicionadoEm.size() <= 64));
+    }
+
+    function isValidReporteQuestao(data) {
+      return data.keys().hasAll(['userId', 'questaoId', 'motivo']) &&
+             data.keys().hasOnly(['id', 'userId', 'questaoId', 'motivo', 'detalhe', 'status', 'criadoEm']) &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.questaoId is string && data.questaoId.size() > 0 && data.questaoId.size() <= 128 &&
+             data.motivo is string && data.motivo.size() > 0 && data.motivo.size() <= 64 &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+             (!('detalhe' in data) || (data.detalhe is string && data.detalhe.size() <= 1000)) &&
+             (!('status' in data) || (data.status is string && data.status.size() <= 32)) &&
+             (!('criadoEm' in data) || (data.criadoEm is string && data.criadoEm.size() <= 64));
+    }
+
+    function isValidTentativa(data, userId) {
+      return data.keys().hasAll(['userId', 'questaoId', 'alternativaEscolhida', 'acertou']) &&
+             data.keys().hasOnly(['userId', 'questaoId', 'banca', 'materia', 'topico', 'alternativaEscolhida', 'correta', 'acertou', 'tempoSeg', 'xpGanho', 'respondidaEm']) &&
+             data.userId is string && data.userId == userId &&
+             data.questaoId is string && data.questaoId.size() > 0 && data.questaoId.size() <= 128 &&
+             data.alternativaEscolhida is string && data.alternativaEscolhida.size() <= 8 &&
+             data.acertou is bool &&
+             (!('banca' in data) || (data.banca is string && data.banca.size() <= 64)) &&
+             (!('materia' in data) || (data.materia is string && data.materia.size() <= 128)) &&
+             (!('topico' in data) || (data.topico is string && data.topico.size() <= 128)) &&
+             (!('correta' in data) || (data.correta is string && data.correta.size() <= 8)) &&
+             (!('tempoSeg' in data) || (data.tempoSeg is number && data.tempoSeg >= 0)) &&
+             (!('xpGanho' in data) || (data.xpGanho is number && data.xpGanho >= 0)) &&
+             (!('respondidaEm' in data) || (data.respondidaEm is string && data.respondidaEm.size() <= 64));
+    }
+
+    function isValidRevisao(data, userId) {
+      return data.keys().hasAll(['userId', 'questaoId', 'passo', 'intervaloDias', 'proximaRevisaoEm']) &&
+             data.keys().hasOnly(['userId', 'questaoId', 'passo', 'intervaloDias', 'acertosSeguidos', 'totalTentativas', 'totalAcertos', 'ultimaRespostaEm', 'proximaRevisaoEm']) &&
+             data.userId is string && data.userId == userId &&
+             data.questaoId is string && data.questaoId.size() > 0 && data.questaoId.size() <= 128 &&
+             data.passo is int && data.passo >= 0 &&
+             data.intervaloDias is int && data.intervaloDias >= 0 &&
+             data.proximaRevisaoEm is string && data.proximaRevisaoEm.size() <= 64 &&
+             (!('acertosSeguidos' in data) || (data.acertosSeguidos is int && data.acertosSeguidos >= 0)) &&
+             (!('totalTentativas' in data) || (data.totalTentativas is int && data.totalTentativas >= 0)) &&
+             (!('totalAcertos' in data) || (data.totalAcertos is int && data.totalAcertos >= 0)) &&
+             (!('ultimaRespostaEm' in data) || (data.ultimaRespostaEm is string && data.ultimaRespostaEm.size() <= 64));
+    }
+
+    function isValidTreinoSessao(data, userId) {
+      return data.keys().hasOnly(['userId', 'status', 'atualizadoEm']) &&
+             (!('userId' in data) || data.userId == userId) &&
+             (!('status' in data) || (data.status is string && data.status.size() <= 32)) &&
+             (!('atualizadoEm' in data) || (data.atualizadoEm is string && data.atualizadoEm.size() <= 64));
+    }
+
+    // 4. Collection Match Blocks
     match /test/{testId} {
-      allow read, write: if true;
+      allow get: if testId == 'connection';
+      allow list, write: if false;
     }
 
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && isValidUser(request.resource.data) && (!('role' in request.resource.data) || request.resource.data.role == 'user');
-      allow update: if (isOwner(userId) && isValidUser(request.resource.data) && (!('role' in request.resource.data) || !('role' in resource.data) || request.resource.data.role == resource.data.role)) || isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isValidUser(incoming()) &&
+        isOwner(userId) &&
+        incoming().uid == userId &&
+        (hasNoPrivilegedUserFields(incoming()) || isAdmin());
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming()) && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            (!('uid' in incoming()) || incoming().uid == userId) &&
+            (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
+            !incoming().diff(existing()).affectedKeys().hasAny([
+              'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus', 'paymentProvider', 'paymentId'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /progress/{progressId} {
+        allow get: if isValidId(progressId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(progressId) && isValidProgress(incoming(), userId) && isOwner(userId);
+        allow update: if isValidId(progressId) && isValidProgress(incoming(), userId) && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(progressId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /subject_performance/{subject} {
+        allow get: if isValidDocKey(subject) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidDocKey(subject) && isValidSubjectPerformance(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidDocKey(subject) && (isOwner(userId) || isAdmin());
+      }
+
+      match /goals/{goalId} {
+        allow get: if isValidDocKey(goalId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidDocKey(goalId) && isValidGoal(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidDocKey(goalId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /card_interactions/{cardId} {
+        allow get: if isValidId(cardId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(cardId) && isValidCardInteraction(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(cardId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /questionnaire/{docId} {
+        allow get: if isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(docId) && isValidQuestionnaire(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /custom_trails/{trailId} {
+        allow get: if isValidId(trailId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(trailId) && isValidCustomTrail(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(trailId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /sisu_notas/{edicao} {
+        allow get: if isValidId(edicao) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(edicao) && edicao.size() <= 16 && isValidSisuNotas(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(edicao) && (isOwner(userId) || isAdmin());
+      }
+
+      match /sisu_perfil/{docId} {
+        allow get: if isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(docId) && isValidSisuPerfil(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /sisu_simulacoes/{simId} {
+        allow get: if isValidId(simId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(simId) && isValidSisuSimulacao(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(simId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /sisu_favoritos/{cursoId} {
+        allow get: if isValidId(cursoId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(cursoId) && isValidSisuFavorito(incoming()) && isOwner(userId);
+        allow delete: if isValidId(cursoId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /tentativas/{tentativaId} {
+        allow get: if isValidId(tentativaId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(tentativaId) && isValidTentativa(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(tentativaId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /revisao/{questaoId} {
+        allow get: if isValidId(questaoId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(questaoId) && isValidRevisao(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(questaoId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /treino_sessoes/{sessaoId} {
+        allow get: if isValidId(sessaoId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isValidId(sessaoId) && isValidTreinoSessao(incoming(), userId) && isOwner(userId);
+        allow delete: if isValidId(sessaoId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     match /exams/{examId} {
-      allow read: if true;
-      allow write: if isAdmin() && isValidExam(request.resource.data);
+      allow get: if isValidId(examId);
+      allow list: if true;
+      allow create, update: if isValidId(examId) && isValidExam(incoming()) && isAdmin();
+      allow delete: if isValidId(examId) && isAdmin();
 
       match /questions/{questionId} {
-        allow read: if true;
-        allow write: if isAdmin() && isValidQuestion(request.resource.data);
+        allow get: if isValidId(questionId);
+        allow list: if true;
+        allow create, update: if isValidId(questionId) && isValidQuestion(incoming()) && isAdmin();
+        allow delete: if isValidId(questionId) && isAdmin();
       }
     }
 
     match /essayThemes/{themeId} {
-      allow read: if true;
-      allow write: if isAdmin() && isValidEssayTheme(request.resource.data);
+      allow get: if isValidId(themeId);
+      allow list: if true;
+      allow create, update: if isValidId(themeId) && isValidEssayTheme(incoming()) && isAdmin();
+      allow delete: if isValidId(themeId) && isAdmin();
     }
 
     match /vestibular_events/{eventId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create, update: if isValidId(eventId) && isValidVestibularEvent(incoming()) && isAdmin();
+      allow delete: if isValidId(eventId) && isAdmin();
     }
 
     match /weekly_challenges/{challengeId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get: if isValidId(challengeId);
+      allow list: if true;
+      allow create, update: if isValidId(challengeId) && isValidWeeklyChallenge(incoming()) && isAdmin();
+      allow delete: if isValidId(challengeId) && isAdmin();
     }
 
     match /weekly_participations/{participationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
-    }
-
-    match /users/{userId}/progress/{progressId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId) && isValidProgress(request.resource.data);
-      allow update: if (isOwner(userId) || isAdmin()) && isValidProgress(request.resource.data);
-    }
-
-    match /users/{userId}/subject_performance/{subject} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) && isValidSubjectPerformance(request.resource.data);
-    }
-
-    match /users/{userId}/goals/{goalId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId);
-    }
-
-    match /users/{userId}/card_interactions/{cardId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) && isValidCardInteraction(request.resource.data);
-    }
-
-    match /users/{userId}/custom_trails/{trailId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) && trailId.size() <= 128 && trailId.matches('^[a-zA-Z0-9_\\-]+$') && isValidCustomTrail(request.resource.data);
-    }
-
-    match /users/{userId}/sisu_notas/{edicao} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) && edicao.size() <= 16;
-    }
-
-    match /users/{userId}/sisu_perfil/{docId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId);
-    }
-
-    match /users/{userId}/sisu_simulacoes/{simId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId);
-    }
-
-    match /users/{userId}/sisu_favoritos/{cursoId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) && cursoId.size() <= 128;
+      allow get: if isValidId(participationId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(participationId) &&
+        isSignedIn() &&
+        isValidWeeklyParticipation(incoming()) &&
+        participationId == (request.auth.uid + '_' + incoming().desafioId);
+      allow update: if isValidId(participationId) &&
+        isSignedIn() &&
+        isValidWeeklyParticipation(incoming()) && (
+          isAdmin() ||
+          (
+            existing().usuarioId == request.auth.uid &&
+            incoming().usuarioId == existing().usuarioId &&
+            incoming().desafioId == existing().desafioId
+          )
+        );
+      allow delete: if isValidId(participationId) && isSignedIn() && (existing().usuarioId == request.auth.uid || isAdmin());
     }
 
     match /sisu_cursos/{cursoId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if isValidId(cursoId);
+      allow list: if true;
+      allow write: if isValidId(cursoId) && isAdmin();
     }
 
     match /user_achievements/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isValidUserAchievement(incoming(), userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     match /quiz_results/{resultId} {
-      allow read: if isAuthenticated() && request.auth.uid == resource.data.userId;
-      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId && isValidQuizResult(request.resource.data);
+      allow get: if isValidId(resultId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(resultId) && isSignedIn() && isValidQuizResult(incoming());
+      allow update, delete: if isValidId(resultId) && isAdmin();
     }
 
     match /essays/{essayId} {
-      allow read: if isAuthenticated() && request.auth.uid == resource.data.userId;
-      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId && isValidEssay(request.resource.data);
-      allow update: if isAuthenticated() && request.auth.uid == resource.data.userId && isValidEssay(request.resource.data);
+      allow get: if isValidId(essayId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(essayId) && isSignedIn() && isValidEssay(incoming());
+      allow update: if isValidId(essayId) && isSignedIn() && isValidEssay(incoming()) && (
+        isAdmin() ||
+        (
+          existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          existing().status != 'corrected'
+        )
+      );
+      allow delete: if isValidId(essayId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /questoes/{questaoId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow get: if isValidId(questaoId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if isValidId(questaoId) && isAdmin();
     }
 
     match /reportes_questoes/{reporteId} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create, update: if isAuthenticated()
-        && reporteId.size() <= 128
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.questaoId is string
-        && request.resource.data.questaoId.size() <= 128
-        && request.resource.data.motivo is string
-        && request.resource.data.motivo.size() <= 64;
-    }
-
-    match /users/{userId}/tentativas/{tentativaId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId)
-        && tentativaId.size() <= 128
-        && request.resource.data.userId == userId
-        && request.resource.data.questaoId is string
-        && request.resource.data.questaoId.size() <= 128;
-    }
-
-    match /users/{userId}/revisao/{questaoId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId)
-        && questaoId.size() <= 128
-        && request.resource.data.userId == userId
-        && request.resource.data.questaoId is string
-        && request.resource.data.questaoId.size() <= 128;
-    }
-
-    match /users/{userId}/treino_sessoes/{sessaoId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) && sessaoId.size() <= 128;
+      allow get: if isValidId(reporteId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(reporteId) && isSignedIn() && isValidReporteQuestao(incoming());
+      allow update: if isValidId(reporteId) && isSignedIn() && isValidReporteQuestao(incoming()) && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid && incoming().userId == existing().userId)
+      );
+      allow delete: if isValidId(reporteId) && isAdmin();
     }
   }
 }

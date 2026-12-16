@@ -1,8 +1,19 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
+import { requireAdmin } from './authMiddleware';
+import { getAllowedAppOrigin, isOriginAllowed, timingSafeEqualStr } from './securityMiddleware';
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export const spotifyRouter = Router();
 
@@ -221,20 +232,56 @@ function getRedirectUri(req: Request): string {
   return `${proto}://${host}/api/spotify/callback`;
 }
 
+function buildSpotifyCookieOpts(req: Request, maxAge?: number, httpOnly = true) {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production';
+  return {
+    httpOnly,
+    secure: isHttps,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    ...(isHttps ? { partitioned: true } : {}),
+    ...(typeof maxAge === 'number' ? { maxAge } : {}),
+  } as any;
+}
+
+function requireSpotifyMutationOrigin(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+  const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+  if (origin && !isOriginAllowed(origin, host)) {
+    return res.status(403).json({ error: 'Origem não autorizada para controle do Spotify.' });
+  }
+  if (!origin && referer) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (!isOriginAllowed(refOrigin, host)) {
+        return res.status(403).json({ error: 'Referer não autorizado para controle do Spotify.' });
+      }
+    } catch {
+      return res.status(403).json({ error: 'Referer inválido.' });
+    }
+  }
+  return next();
+}
+
 /**
- * Obtém ou inicializa o session ID a partir dos cookies ou header Authorization
+ * Obtém ou inicializa o session ID exclusivamente via cookie HttpOnly (previne session fixation via header)
  */
+export function resolveSpotifySessionCookieOnly(req: Request): string | undefined {
+  const raw = req.cookies?.['spotify_session_id'];
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return /^[a-f0-9-]{16,64}$/i.test(trimmed) ? trimmed : undefined;
+}
+
 function getSessionId(req: Request, res?: Response): string {
-  let sessionId = req.cookies?.['spotify_session_id'] || (req.headers['x-session-id'] as string);
+  let sessionId = resolveSpotifySessionCookieOnly(req);
   if (!sessionId) {
     sessionId = crypto.randomUUID();
     if (res) {
-      res.cookie('spotify_session_id', sessionId, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie('spotify_session_id', sessionId, buildSpotifyCookieOpts(req, 30 * 24 * 60 * 60 * 1000, true));
     }
   }
   return sessionId;
@@ -289,27 +336,31 @@ async function getAppClientCredentialsToken(req?: Request): Promise<string | nul
 async function getValidSpotifyToken(req: Request, res?: Response, allowAppToken: boolean = false): Promise<string | null> {
   const { clientId, clientSecret } = getSpotifyCredentials(req);
 
-  // 1. Verificar header Authorization: Bearer <token>
+  // 1. Verificar header Authorization apenas se NÃO for JWT Firebase (eyJ...) nem token Gabarita (auth_vesthub_...)
   const authHeader = req.headers.authorization;
   let accessToken: string | null = null;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.substring(7).trim();
-    if (bearer && bearer !== 'null' && bearer !== 'undefined') {
+    if (
+      bearer &&
+      bearer !== 'null' &&
+      bearer !== 'undefined' &&
+      !bearer.startsWith('auth_vesthub_') &&
+      !bearer.startsWith('eyJ')
+    ) {
       accessToken = bearer;
     }
   }
 
-  // 2. Verificar tokens em cookie, headers customizados ou na sessionStore
-  const sessionId = getSessionId(req);
-  let sessionData = sessionStore.get(sessionId) || sessionStore.get('global_active');
+  // 2. Verificar tokens exclusivamente em cookie HttpOnly ou na sessionStore isolada por sessionId
+  const sessionId = resolveSpotifySessionCookieOnly(req);
+  const sessionData = sessionId ? sessionStore.get(sessionId) : undefined;
 
   if (!accessToken) {
     accessToken = sessionData?.accessToken || req.cookies?.['spotify_access_token'] || null;
   }
 
-  let refreshToken = (req.headers['x-refresh-token'] as string) || 
-                     sessionData?.refreshToken || 
-                     req.cookies?.['spotify_refresh_token'] || null;
+  let refreshToken = sessionData?.refreshToken || req.cookies?.['spotify_refresh_token'] || null;
 
   let expiresAt = sessionData?.expiresAt || Number(req.cookies?.['spotify_token_expires_at'] || 0);
 
@@ -342,32 +393,21 @@ async function getValidSpotifyToken(req: Request, res?: Response, allowAppToken:
         }
         expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
 
+        const activeSessionId = sessionId || getSessionId(req, res);
         const updatedSession = {
           accessToken: accessToken!,
           refreshToken: refreshToken!,
           expiresAt,
         };
 
-        // Atualizar sessionStore local e global
-        sessionStore.set(sessionId, updatedSession);
-        sessionStore.set('global_active', updatedSession);
+        // Atualizar sessionStore isolada do usuário
+        sessionStore.set(activeSessionId, updatedSession);
 
-        // Notificar cliente do novo token via header
+        // Atualizar exclusivamente via cookie HttpOnly (nunca expor access_token em response headers)
         if (res) {
-          res.setHeader('x-new-spotify-token', accessToken!);
-          res.cookie('spotify_access_token', accessToken, {
-            httpOnly: true,
-            secure: true,
-            sameSite: 'none',
-            maxAge: 3600 * 1000,
-          });
+          res.cookie('spotify_access_token', accessToken, buildSpotifyCookieOpts(req, 3600 * 1000, true));
           if (data.refresh_token) {
-            res.cookie('spotify_refresh_token', refreshToken, {
-              httpOnly: true,
-              secure: true,
-              sameSite: 'none',
-              maxAge: 30 * 24 * 60 * 60 * 1000,
-            });
+            res.cookie('spotify_refresh_token', refreshToken, buildSpotifyCookieOpts(req, 30 * 24 * 60 * 60 * 1000, true));
           }
         }
         return accessToken;
@@ -429,13 +469,8 @@ spotifyRouter.get('/login', (req: Request, res: Response) => {
     return res.json({ url: authUrl, state, redirect_uri: redirectUri });
   }
 
-  // Salvar state no cookie
-  res.cookie('spotify_state', state, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    maxAge: 15 * 60 * 1000,
-  });
+  // Salvar state no cookie HttpOnly
+  res.cookie('spotify_state', state, buildSpotifyCookieOpts(req, 15 * 60 * 1000, true));
 
   return res.redirect(authUrl);
 });
@@ -455,12 +490,7 @@ spotifyRouter.get('/auth-url', (req: Request, res: Response) => {
   stateStore.set(state, { redirectUri, createdAt: Date.now() });
   setTimeout(() => stateStore.delete(state), 15 * 60 * 1000);
 
-  res.cookie('spotify_state', state, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    maxAge: 15 * 60 * 1000,
-  });
+  res.cookie('spotify_state', state, buildSpotifyCookieOpts(req, 15 * 60 * 1000, true));
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -476,13 +506,14 @@ spotifyRouter.get('/auth-url', (req: Request, res: Response) => {
 });
 
 // ============================================================
-// Endpoint: GET/POST /api/spotify/refresh
+// Endpoint: POST /api/spotify/refresh
 // ============================================================
-spotifyRouter.all('/refresh', async (req: Request, res: Response) => {
-  const refreshToken = (req.query.refresh_token as string) || 
-                       req.body?.refresh_token || 
-                       (req.headers['x-refresh-token'] as string) || 
-                       req.cookies?.['spotify_refresh_token'];
+spotifyRouter.post('/refresh', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
+  const sessionId = resolveSpotifySessionCookieOnly(req);
+  const sessionData = sessionId ? sessionStore.get(sessionId) : undefined;
+  const refreshToken =
+    req.cookies?.['spotify_refresh_token'] ||
+    sessionData?.refreshToken;
 
   if (!refreshToken) {
     return res.status(400).json({ error: 'refresh_token ausente' });
@@ -509,32 +540,34 @@ spotifyRouter.all('/refresh', async (req: Request, res: Response) => {
 
     const data = await response.json();
     if (!response.ok) {
-      return res.status(response.status).json(data);
+      return res.status(response.status).json({ error: data.error || 'Falha ao renovar sessão Spotify' });
     }
 
-    // Salvar cookies se possível
+    const activeSessionId = sessionId || getSessionId(req, res);
     if (data.access_token) {
-      res.cookie('spotify_access_token', data.access_token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: (data.expires_in || 3600) * 1000,
+      sessionStore.set(activeSessionId, {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshToken,
+        expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
       });
+      res.cookie('spotify_access_token', data.access_token, buildSpotifyCookieOpts(req, (data.expires_in || 3600) * 1000, true));
     }
     if (data.refresh_token) {
-      res.cookie('spotify_refresh_token', data.refresh_token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie('spotify_refresh_token', data.refresh_token, buildSpotifyCookieOpts(req, 30 * 24 * 60 * 60 * 1000, true));
     }
 
-    return res.json(data);
+    return res.json({
+      success: true,
+      expires_in: data.expires_in || 3600,
+    });
   } catch (err: any) {
     console.error('Erro na rota /refresh:', err);
-    return res.status(500).json({ error: 'Falha ao renovar token', details: err?.message });
+    return res.status(500).json({ error: 'Falha ao renovar token' });
   }
+});
+
+spotifyRouter.all('/refresh', (_req: Request, res: Response) => {
+  return res.status(405).json({ error: 'Method Not Allowed' });
 });
 
 // ============================================================
@@ -542,8 +575,12 @@ spotifyRouter.all('/refresh', async (req: Request, res: Response) => {
 // Endpoint: GET /api/spotify/callback
 // ============================================================
 spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Response) => {
+  const targetOrigin = getAllowedAppOrigin(req);
   const error = req.query.error as string | undefined;
   if (error) {
+    const safeErrHtml = escapeHtml(error === 'access_denied' ? 'Acesso cancelado pelo usuário no Spotify.' : error);
+    const safeErrJs = JSON.stringify(String(error));
+    const safeOriginJs = JSON.stringify(targetOrigin);
     return res.send(`
       <!DOCTYPE html>
       <html>
@@ -562,22 +599,24 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
         <body>
           <div class="card">
             <h2>Autorização Cancelada ou Erro</h2>
-            <p>${error === 'access_denied' ? 'Acesso cancelado pelo usuário no Spotify.' : error}</p>
+            <p>${safeErrHtml}</p>
             <button onclick="handleClose()">Fechar Janela</button>
           </div>
           <script>
+            var ERR_MSG = ${safeErrJs};
+            var TARGET_ORIGIN = ${safeOriginJs};
             function handleClose() {
               if (window.opener) {
-                window.opener.postMessage({ type: 'spotify_auth_error', message: '${error}', error: '${error}' }, '*');
-                window.opener.postMessage({ type: 'SPOTIFY_AUTH_ERROR', error: '${error}', message: '${error}' }, '*');
+                window.opener.postMessage({ type: 'spotify_auth_error', message: ERR_MSG, error: ERR_MSG }, TARGET_ORIGIN);
+                window.opener.postMessage({ type: 'SPOTIFY_AUTH_ERROR', error: ERR_MSG, message: ERR_MSG }, TARGET_ORIGIN);
               }
               window.close();
-              setTimeout(() => { window.location.href = '/?spotify_error=${encodeURIComponent(error)}'; }, 500);
+              setTimeout(function() { window.location.href = '/?spotify_error=' + encodeURIComponent(ERR_MSG); }, 500);
             }
             if (window.opener) {
-              window.opener.postMessage({ type: 'spotify_auth_error', message: '${error}', error: '${error}' }, '*');
-              window.opener.postMessage({ type: 'SPOTIFY_AUTH_ERROR', error: '${error}', message: '${error}' }, '*');
-              setTimeout(() => window.close(), 2000);
+              window.opener.postMessage({ type: 'spotify_auth_error', message: ERR_MSG, error: ERR_MSG }, TARGET_ORIGIN);
+              window.opener.postMessage({ type: 'SPOTIFY_AUTH_ERROR', error: ERR_MSG, message: ERR_MSG }, TARGET_ORIGIN);
+              setTimeout(function() { window.close(); }, 2000);
             }
           </script>
         </body>
@@ -585,14 +624,15 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
     `);
   }
 
-  const state = req.query.state as string;
-  const cookieState = req.cookies?.['spotify_state'];
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const cookieState = typeof req.cookies?.['spotify_state'] === 'string' ? req.cookies['spotify_state'] : '';
   const stateData = state ? stateStore.get(state) : undefined;
-  const isValidState = Boolean(stateData || (state && state === cookieState) || !process.env.NODE_ENV || process.env.NODE_ENV !== 'production' || req.query.bypass_state);
+  const isValidState = Boolean(stateData || (state && cookieState && timingSafeEqualStr(state, cookieState)));
 
   if (state) stateStore.delete(state);
+  res.clearCookie('spotify_state', buildSpotifyCookieOpts(req, undefined, true));
 
-  if (!isValidState && !req.query.bypass_state) {
+  if (!isValidState) {
     return res.send(`
       <!DOCTYPE html>
       <html>
@@ -669,7 +709,7 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
     const tokenData = (await tokenResponse.json()) as any;
 
     if (!tokenResponse.ok) {
-      console.error('Falha na troca de código por token Spotify:', tokenData);
+      console.error('Falha na troca de código por token Spotify:', tokenData?.error || tokenResponse.status);
       return res.status(400).send(`
         <!DOCTYPE html>
         <html>
@@ -680,16 +720,13 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
               .card { background: #151D30; border: 1px solid #1E293B; border-radius: 16px; padding: 32px; max-width: 440px; text-align: center; }
               h2 { color: #EF4444; margin: 0 0 12px; }
               p { color: #94A3B8; font-size: 13px; line-height: 1.5; margin: 0 0 16px; }
-              pre { background: #0B1120; padding: 12px; border-radius: 8px; font-size: 11px; text-align: left; overflow: auto; color: #F8FAFC; }
               button { background: #334155; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; }
             </style>
           </head>
           <body>
             <div class="card">
               <h2>Falha ao Obter Token Spotify</h2>
-              <p>O Spotify rejeitou a autorização (${tokenData.error || 'erro desconhecido'}). Verifique se o Redirect URI está cadastrado exatamente no dashboard do Spotify.</p>
-              <pre>${JSON.stringify(tokenData, null, 2)}</pre>
-              <br/>
+              <p>O Spotify rejeitou a autorização (${escapeHtml(tokenData?.error || 'erro desconhecido')}). Verifique se o Redirect URI está cadastrado exatamente no dashboard do Spotify.</p>
               <button onclick="window.close()">Fechar</button>
             </div>
           </body>
@@ -707,32 +744,17 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
     };
 
     sessionStore.set(sessionId, sessionPayload);
-    sessionStore.set('global_active', sessionPayload);
 
-    res.cookie('spotify_access_token', tokenData.access_token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      maxAge: 3600 * 1000,
-    });
+    res.cookie('spotify_access_token', tokenData.access_token, buildSpotifyCookieOpts(req, 3600 * 1000, true));
 
     if (tokenData.refresh_token) {
-      res.cookie('spotify_refresh_token', tokenData.refresh_token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'none',
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie('spotify_refresh_token', tokenData.refresh_token, buildSpotifyCookieOpts(req, 30 * 24 * 60 * 60 * 1000, true));
     }
 
-    res.cookie('spotify_connected', 'true', {
-      httpOnly: false,
-      secure: true,
-      sameSite: 'none',
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie('spotify_connected', 'true', buildSpotifyCookieOpts(req, 30 * 24 * 60 * 60 * 1000, false));
 
-    const redirectFallbackUrl = `/?spotify_connected=true#access_token=${tokenData.access_token}&refresh_token=${tokenData.refresh_token || ''}&expires_in=${tokenData.expires_in || 3600}`;
+    const redirectFallbackUrl = '/?spotify_connected=true';
+    const safeOriginJs = JSON.stringify(targetOrigin);
 
     // Enviar página HTML com postMessage e botão de fechar manual para compatibilidade
     return res.send(`
@@ -806,49 +828,37 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
             <button class="btn" onclick="done()">Concluir e Voltar ao App</button>
           </div>
           <script>
+            var TARGET_ORIGIN = ${safeOriginJs};
             function done() {
               try {
                 if (window.opener) {
-                  window.opener.postMessage({ 
+                  window.opener.postMessage({
                     type: 'spotify_auth_success',
-                    access_token: '${tokenData.access_token}',
-                    token: '${tokenData.access_token}',
-                    refresh_token: '${tokenData.refresh_token || ''}',
-                    expires_in: ${tokenData.expires_in || 3600}
-                  }, '*');
-                  window.opener.postMessage({ 
+                    expires_in: ${Number(tokenData.expires_in) || 3600}
+                  }, TARGET_ORIGIN);
+                  window.opener.postMessage({
                     type: 'SPOTIFY_AUTH_SUCCESS',
-                    access_token: '${tokenData.access_token}',
-                    token: '${tokenData.access_token}',
-                    refresh_token: '${tokenData.refresh_token || ''}',
-                    expires_in: ${tokenData.expires_in || 3600}
-                  }, '*');
+                    expires_in: ${Number(tokenData.expires_in) || 3600}
+                  }, TARGET_ORIGIN);
                 }
               } catch (e) {}
               window.close();
-              setTimeout(() => {
+              setTimeout(function() {
                 window.location.href = '${redirectFallbackUrl}';
               }, 400);
             }
 
-            // Notificação automática ao opener
             try {
               if (window.opener) {
-                window.opener.postMessage({ 
+                window.opener.postMessage({
                   type: 'spotify_auth_success',
-                  access_token: '${tokenData.access_token}',
-                  token: '${tokenData.access_token}',
-                  refresh_token: '${tokenData.refresh_token || ''}',
-                  expires_in: ${tokenData.expires_in || 3600}
-                }, '*');
-                window.opener.postMessage({ 
+                  expires_in: ${Number(tokenData.expires_in) || 3600}
+                }, TARGET_ORIGIN);
+                window.opener.postMessage({
                   type: 'SPOTIFY_AUTH_SUCCESS',
-                  access_token: '${tokenData.access_token}',
-                  token: '${tokenData.access_token}',
-                  refresh_token: '${tokenData.refresh_token || ''}',
-                  expires_in: ${tokenData.expires_in || 3600}
-                }, '*');
-                setTimeout(() => window.close(), 1200);
+                  expires_in: ${Number(tokenData.expires_in) || 3600}
+                }, TARGET_ORIGIN);
+                setTimeout(function() { window.close(); }, 1200);
               }
             } catch (e) {}
           </script>
@@ -863,7 +873,7 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
         <head><title>Erro no Servidor</title></head>
         <body style="font-family: sans-serif; background: #0B1120; color: #fff; text-align: center; padding: 40px;">
           <h2 style="color: #EF4444;">Erro interno no callback</h2>
-          <p>${err?.message || 'Falha desconhecida'}</p>
+          <p>${escapeHtml(err?.message || 'Falha desconhecida')}</p>
           <button onclick="window.close()" style="background:#334155;color:#fff;border:none;padding:10px 20px;border-radius:8px;cursor:pointer;">Fechar</button>
         </body>
       </html>
@@ -875,15 +885,16 @@ spotifyRouter.get(['/callback', '/callback/'], async (req: Request, res: Respons
 // 3. DESCONECTAR
 // Endpoint: POST /api/spotify/logout
 // ============================================================
-spotifyRouter.post('/logout', (req: Request, res: Response) => {
-  const sessionId = getSessionId(req);
-  sessionStore.delete(sessionId);
-  sessionStore.delete('global_active');
+spotifyRouter.post('/logout', requireSpotifyMutationOrigin, (req: Request, res: Response) => {
+  const sessionId = resolveSpotifySessionCookieOnly(req);
+  if (sessionId) sessionStore.delete(sessionId);
 
-  res.clearCookie('spotify_access_token', { sameSite: 'none', secure: true });
-  res.clearCookie('spotify_refresh_token', { sameSite: 'none', secure: true });
-  res.clearCookie('spotify_connected', { sameSite: 'none', secure: true });
-  res.clearCookie('spotify_session_id', { sameSite: 'none', secure: true });
+  const clearHttpOnly = buildSpotifyCookieOpts(req, undefined, true);
+  const clearPublic = buildSpotifyCookieOpts(req, undefined, false);
+  res.clearCookie('spotify_access_token', clearHttpOnly);
+  res.clearCookie('spotify_refresh_token', clearHttpOnly);
+  res.clearCookie('spotify_connected', clearPublic);
+  res.clearCookie('spotify_session_id', clearHttpOnly);
 
   return res.json({ success: true, message: 'Spotify desconectado' });
 });
@@ -949,20 +960,19 @@ spotifyRouter.get('/status', async (req: Request, res: Response) => {
   }
 });
 
-// Endpoint de diagnóstico
-spotifyRouter.get('/diagnostics', (req: Request, res: Response) => {
+// Endpoint de diagnóstico (restrito a administradores)
+spotifyRouter.get('/diagnostics', requireAdmin, (req: Request, res: Response) => {
   const { clientId, clientSecret, redirectUri } = getSpotifyCredentials(req);
-  const hasGlobalSession = sessionStore.has('global_active');
-  const globalSession = sessionStore.get('global_active');
+  const sessionId = getSessionId(req);
+  const userSession = sessionStore.get(sessionId);
 
   res.json({
     configured: Boolean(clientId && clientSecret),
     client_id_present: Boolean(clientId),
-    client_id_prefix: clientId ? `${clientId.substring(0, 6)}...${clientId.substring(clientId.length - 4)}` : null,
     client_secret_present: Boolean(clientSecret),
     redirect_uri: redirectUri,
-    has_active_session: hasGlobalSession,
-    session_expires_in_seconds: globalSession?.expiresAt ? Math.round((globalSession.expiresAt - Date.now()) / 1000) : 0,
+    has_active_session: Boolean(userSession),
+    session_expires_in_seconds: userSession?.expiresAt ? Math.max(0, Math.round((userSession.expiresAt - Date.now()) / 1000)) : 0,
   });
 });
 
@@ -1029,7 +1039,7 @@ spotifyRouter.get('/search', async (req: Request, res: Response) => {
 // 6. CONTROLAR PLAYBACK — PLAY
 // Endpoint: PUT /api/spotify/play?uri=spotify:track:xxx
 // ============================================================
-spotifyRouter.put('/play', async (req: Request, res: Response) => {
+spotifyRouter.put('/play', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ error: 'Spotify não conectado' });
@@ -1086,7 +1096,7 @@ spotifyRouter.put('/play', async (req: Request, res: Response) => {
 // 7. CONTROLAR PLAYBACK — PAUSE
 // Endpoint: PUT /api/spotify/pause
 // ============================================================
-spotifyRouter.put('/pause', async (req: Request, res: Response) => {
+spotifyRouter.put('/pause', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ error: 'Spotify não conectado' });
@@ -1112,7 +1122,7 @@ spotifyRouter.put('/pause', async (req: Request, res: Response) => {
 // 8. CONTROLAR PLAYBACK — NEXT
 // Endpoint: POST /api/spotify/next
 // ============================================================
-spotifyRouter.post('/next', async (req: Request, res: Response) => {
+spotifyRouter.post('/next', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ error: 'Spotify não conectado' });
@@ -1138,7 +1148,7 @@ spotifyRouter.post('/next', async (req: Request, res: Response) => {
 // 8.1 CONTROLAR VOLUME NO SPOTIFY
 // Endpoint: PUT /api/spotify/volume?volume_percent=X
 // ============================================================
-spotifyRouter.put('/volume', async (req: Request, res: Response) => {
+spotifyRouter.put('/volume', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ error: 'Spotify não conectado' });
@@ -1172,7 +1182,7 @@ spotifyRouter.put('/volume', async (req: Request, res: Response) => {
 // 8.2 TRANSFERIR REPRODUÇÃO (Web Playback SDK)
 // Endpoint: POST /api/spotify/transferir
 // ============================================================
-spotifyRouter.post('/transferir', async (req: Request, res: Response) => {
+spotifyRouter.post('/transferir', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ erro: 'Conecte o Spotify primeiro' });
@@ -1206,7 +1216,7 @@ spotifyRouter.post('/transferir', async (req: Request, res: Response) => {
 // 8.3 CONTROLE DO PLAYER REST (play, pause, next, previous, seek, volume)
 // Endpoint: POST /api/spotify/controle
 // ============================================================
-spotifyRouter.post('/controle', async (req: Request, res: Response) => {
+spotifyRouter.post('/controle', requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const token = await getValidSpotifyToken(req, res);
   if (!token) {
     return res.status(401).json({ erro: 'Conecte o Spotify primeiro' });
@@ -1699,36 +1709,36 @@ spotifyRouter.get('/me', async (req: Request, res: Response) => {
 // 10. CRIAR PLAYLIST PERSONALIZADA
 // Endpoint: POST /api/spotify/criar-playlist ou /api/spotify/create-playlist
 // ============================================================
-spotifyRouter.post(['/criar-playlist', '/create-playlist'], async (req: Request, res: Response) => {
+spotifyRouter.post(['/criar-playlist', '/create-playlist'], requireSpotifyMutationOrigin, async (req: Request, res: Response) => {
   const data = req.body || {};
-  let token = (data.access_token as string) || (await getValidSpotifyToken(req, res));
+  const token = await getValidSpotifyToken(req, res);
   if (!token) {
-    return res.status(401).json({ error: 'Token ou user_id ausente' });
+    return res.status(401).json({ error: 'Conecte sua conta do Spotify para criar playlists.' });
   }
 
-  let userId = data.user_id;
-  const nomePlaylist = data.nome || data.name || 'Playlist Gabarita';
-  const descricao = data.descricao || data.description || 'Playlist criada pelo Gabarita';
-  const trackUris: string[] = data.track_uris || [];
+  let userId = '';
+  const nomePlaylist = String(data.nome || data.name || 'Playlist Gabarita').slice(0, 100);
+  const descricao = String(data.descricao || data.description || 'Playlist criada pelo Gabarita').slice(0, 300);
+  const trackUris: string[] = Array.isArray(data.track_uris)
+    ? data.track_uris.filter((u: unknown) => typeof u === 'string' && /^spotify:track:[a-zA-Z0-9]+$/.test(u)).slice(0, 100)
+    : [];
 
-  if (!trackUris || trackUris.length === 0) {
+  if (!trackUris.length) {
     return res.status(400).json({ error: 'Nenhuma música selecionada' });
   }
 
   try {
-    // 1. Se userId não veio no body, obter do Spotify /me
-    if (!userId) {
-      const meRes = await fetch(`${SPOTIFY_API_BASE}/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (meRes.ok) {
-        const meData = (await meRes.json()) as any;
-        userId = meData.id;
-      }
+    // 1. Sempre obter userId autenticado diretamente de /v1/me (previne spoofing)
+    const meRes = await fetch(`${SPOTIFY_API_BASE}/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (meRes.ok) {
+      const meData = (await meRes.json()) as any;
+      userId = String(meData.id || '');
     }
 
     if (!userId) {
-      return res.status(401).json({ error: 'Token ou user_id ausente' });
+      return res.status(401).json({ error: 'Sessão do Spotify inválida ou expirada.' });
     }
 
     // 2. Criar a playlist vazia

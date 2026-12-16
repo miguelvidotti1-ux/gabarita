@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+data/*.json
+data/*.txt
+data/*.log
+data/simulado_imagens/
+.jwt_secret
+gabarita.db
+DRAFT_firestore.rules
