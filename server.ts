@@ -26,6 +26,9 @@ import {
   requireAuth,
   requireAdmin,
   resolveAuthenticatedUser,
+  authenticateFirebaseUser,
+  getExclusiveAdminEmail,
+  isVerifiedExclusiveAdmin,
   AuthenticatedRequest,
 } from "./server/authMiddleware";
 import {
@@ -47,8 +50,15 @@ import {
   timingSafeEqualStr,
   SESSION_COOKIE_NAME,
 } from "./server/securityMiddleware";
-import { logSecurityEvent, getRecentAuditLogs, getClientIp, maskEmail } from "./server/auditLogger";
+import {
+  logSecurityEvent,
+  getRecentAuditLogs,
+  getClientIp,
+  maskEmail,
+  sanitizeAuditDetail,
+} from "./server/auditLogger";
 import { deleteVerifiedSubscription, getVerifiedSubscription, recordActivatedSubscription } from "./server/subscriptionStore";
+import { simulateLegacyMigration } from "./server/migrationSimulator";
 
 async function startServer() {
   const app = express();
@@ -130,12 +140,7 @@ async function startServer() {
     "MEDICINA-2026",
     "ENEM-2026-PASS",
   ]);
-  function carregarChavesVIP(): string[] {
-    const doEnv = (process.env.VIP_KEYS || "")
-      .split(",")
-      .map((k) => k.trim().toUpperCase())
-      .filter((k) => Boolean(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k));
-    if (doEnv.length) return doEnv;
+  function carregarChavesVIPArquivo(): string[] {
     try {
       const lista = JSON.parse(fs.readFileSync(VIP_KEYS_PATH, "utf-8"));
       if (Array.isArray(lista)) {
@@ -145,6 +150,27 @@ async function startServer() {
       }
     } catch (_) {}
     return [];
+  }
+  function salvarChavesVIPArquivo(chaves: string[]): void {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const limpas = Array.from(
+        new Set(
+          chaves
+            .map((k) => String(k).trim().toUpperCase())
+            .filter((k) => /^[A-Z0-9-]{6,32}$/.test(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k))
+        )
+      );
+      fs.writeFileSync(VIP_KEYS_PATH, JSON.stringify(limpas, null, 2), "utf-8");
+    } catch (_) {}
+  }
+  function carregarChavesVIP(): string[] {
+    const doEnv = (process.env.VIP_KEYS || "")
+      .split(",")
+      .map((k) => k.trim().toUpperCase())
+      .filter((k) => Boolean(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k));
+    const doArquivo = carregarChavesVIPArquivo();
+    return Array.from(new Set([...doEnv, ...doArquivo]));
   }
 
   // Rate limit de envios da pesquisa (anti-spam): 5 por hora por IP
@@ -1678,9 +1704,170 @@ Retorne exclusivamente um JSON com este formato:
     res.json(getTurnstileConfig());
   });
 
-  // ========== ROTAS DE AUTENTICAÇÃO, SESSÃO, 2FA E VIP ==========
+  // ========== ROTAS DE AUTENTICAÇÃO CENTRALIZADA (FIREBASE), SESSÃO, 2FA E VIP ==========
+  function buildSessionCookieOptions(req: express.Request, lembrar: boolean) {
+    const isHttps =
+      req.secure ||
+      req.headers["x-forwarded-proto"] === "https" ||
+      process.env.NODE_ENV === "production";
+    return {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
+      maxAge: lembrar ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000,
+    } as any;
+  }
+
+  // Pré-validação anti-bot e proteção do e-mail reservado do administrador antes do signup no Firebase Auth
+  app.post("/api/auth/precheck", authRateLimiter, async (req, res) => {
+    const { email, turnstileToken } = req.body || {};
+    const ip = getClientIp(req) || "desconhecido";
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!cleanEmail || !emailRegex.test(cleanEmail) || cleanEmail.length > 160) {
+      return res.status(400).json({ ok: false, error: "Informe um e-mail válido." });
+    }
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.ok) {
+      return res.status(403).json({ ok: false, error: turnstile.reason });
+    }
+    if (cleanEmail === getExclusiveAdminEmail()) {
+      logSecurityEvent({
+        level: "warn",
+        event: "auth_reserved_admin_signup_blocked",
+        actor: maskEmail(cleanEmail),
+        ip,
+        path: req.path,
+        method: req.method,
+        status: 409,
+      });
+      return res.status(409).json({
+        ok: false,
+        error: "Não foi possível concluir o cadastro com este e-mail.",
+      });
+    }
+    return res.json({ ok: true });
+  });
+
+  // Verificação prévia contra brute-force e anti-bot antes da chamada Firebase signInWithEmailAndPassword
+  app.post("/api/auth/login-guard", authRateLimiter, async (req, res) => {
+    const { email, turnstileToken } = req.body || {};
+    const ip = getClientIp(req) || "desconhecido";
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!limiteLoginIp(ip)) {
+      return res.status(429).json({ allowed: false, error: "Muitas tentativas. Aguarde alguns minutos." });
+    }
+    const turnstile = await verifyTurnstileToken(turnstileToken, ip);
+    if (!turnstile.ok) {
+      return res.status(403).json({ allowed: false, error: turnstile.reason });
+    }
+    if (cleanEmail) {
+      const registro = tentativasLogin.get(cleanEmail);
+      if (registro && Date.now() < registro.until) {
+        const segundos = Math.ceil((registro.until - Date.now()) / 1000);
+        return res.status(429).json({
+          allowed: false,
+          error: `Muitas tentativas de login. Tente novamente em ${segundos}s.`,
+        });
+      }
+    }
+    return res.json({ allowed: true });
+  });
+
+  // Registro de falha de login Firebase para aplicar bloqueio progressivo por e-mail/IP
+  app.post("/api/auth/login-failure", authRateLimiter, (req, res) => {
+    const cleanEmail = String(req.body?.email || "").trim().toLowerCase();
+    const ip = getClientIp(req) || "desconhecido";
+    if (!cleanEmail) return res.json({ recorded: false });
+
+    const registro = tentativasLogin.get(cleanEmail);
+    const count = (registro?.count || 0) + 1;
+    let lockedUntil = 0;
+    if (count >= MAX_TENTATIVAS) {
+      lockedUntil = Date.now() + BLOQUEIO_MS;
+      tentativasLogin.set(cleanEmail, { count: 0, until: lockedUntil });
+    } else {
+      tentativasLogin.set(cleanEmail, { count, until: 0 });
+    }
+
+    logSecurityEvent({
+      level: count >= MAX_TENTATIVAS ? "critical" : "warn",
+      event: count >= MAX_TENTATIVAS ? "auth_bruteforce_lockout" : "auth_login_failed",
+      actor: maskEmail(cleanEmail),
+      ip,
+      path: req.path,
+      method: req.method,
+      status: count >= MAX_TENTATIVAS ? 429 : 401,
+    });
+
+    return res.json({
+      recorded: true,
+      locked: lockedUntil > 0,
+      remainingAttempts: lockedUntil > 0 ? 0 : Math.max(0, MAX_TENTATIVAS - count),
+    });
+  });
+
+  // Sincronização oficial de sessão Firebase Auth -> cookie HttpOnly assinado
+  app.post("/api/auth/session", authRateLimiter, async (req, res) => {
+    const ip = getClientIp(req) || "desconhecido";
+    const fbUser = await authenticateFirebaseUser(req);
+    if (!fbUser) {
+      return res.status(401).json({
+        success: false,
+        error: "Token Firebase inválido, revogado ou conta bloqueada.",
+      });
+    }
+
+    if (fbUser.email) {
+      tentativasLogin.delete(fbUser.email.toLowerCase());
+    }
+
+    const lembrar = Boolean(req.body?.lembrar);
+    const { token } = createSessionToken({
+      uid: fbUser.uid,
+      email: fbUser.email,
+      role: fbUser.role,
+      lembrar,
+    });
+
+    res.cookie(SESSION_COOKIE_NAME, token, buildSessionCookieOptions(req, lembrar));
+
+    logSecurityEvent({
+      level: "info",
+      event: "firebase_session_established",
+      actor: fbUser.email || fbUser.uid,
+      ip,
+      path: req.path,
+      method: req.method,
+      status: 200,
+      detail: {
+        role: fbUser.role,
+        emailVerified: Boolean(fbUser.emailVerified),
+      },
+    });
+
+    return res.json({
+      success: true,
+      user: {
+        uid: fbUser.uid,
+        email: fbUser.email,
+        role: fbUser.role,
+        emailVerified: Boolean(fbUser.emailVerified),
+        statusConta: fbUser.statusConta || "ativo",
+        isExclusiveAdmin: isVerifiedExclusiveAdmin({
+          uid: fbUser.uid,
+          email: fbUser.email,
+          emailVerified: fbUser.emailVerified,
+        }),
+        twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
+      },
+    });
+  });
+
+  // Novos cadastros locais em JSON foram descontinuados em favor do Firebase Authentication
   app.post("/api/auth/register", authRateLimiter, async (req, res) => {
-    const { email, senha, nome, lembrar, turnstileToken } = req.body || {};
+    const { email, senha, turnstileToken } = req.body || {};
     const ip = getClientIp(req) || "desconhecido";
     if (!email || !senha) {
       return res.status(400).json({ error: "E-mail e senha são obrigatórios." });
@@ -1699,60 +1886,27 @@ Retorne exclusivamente um JSON com este formato:
       return res.status(403).json({ error: turnstile.reason });
     }
 
-    const adminReservedEmail = (process.env.ADMIN_EMAIL || "miguelvidotti1@gmail.com").trim().toLowerCase();
-    const credenciais = carregarCredenciais();
-    if (credenciais[cleanEmail] || cleanEmail === adminReservedEmail) {
+    if (cleanEmail === getExclusiveAdminEmail()) {
       return res.status(409).json({ error: "Não foi possível concluir o cadastro com este e-mail." });
     }
 
-    const salt = randomBytes(16).toString("hex");
-    const uid = "user_" + randomBytes(8).toString("hex");
-    const username = cleanEmail.split("@")[0];
-    const displayName = String(nome || username).trim().slice(0, 80) || username;
-
-    credenciais[cleanEmail] = {
-      uid,
-      nome: displayName,
-      role: "user",
-      salt,
-      hash: hashPassword(String(senha), salt),
-      criado_em: new Date().toISOString(),
-    };
-    salvarCredenciais(credenciais);
-
-    const { token } = createSessionToken({
-      uid,
-      email: cleanEmail,
-      role: "user",
-      lembrar: Boolean(lembrar),
-    });
-
-    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
-    res.cookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: isHttps,
-      sameSite: isHttps ? "none" : "lax",
-      ...(isHttps ? { partitioned: true } : {}),
-      maxAge: lembrar ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000,
-    } as any);
-
     logSecurityEvent({
-      level: "info",
-      event: "auth_register_success",
+      level: "warn",
+      event: "legacy_local_register_blocked",
       actor: maskEmail(cleanEmail),
       ip,
       path: req.path,
       method: req.method,
-      status: 201,
+      status: 403,
     });
 
-    return res.status(201).json({
-      success: true,
-      token,
-      user: { uid, email: cleanEmail, displayName, role: "user", lembrar: Boolean(lembrar) },
+    return res.status(403).json({
+      error: "Cadastros são realizados exclusivamente pelo Firebase Authentication.",
+      code: "CENTRALIZED_AUTH_REQUIRED",
     });
   });
 
+  // Ponte somente leitura para contas legadas em usuarios_credenciais.json (se o arquivo existir)
   app.post("/api/auth/login", authRateLimiter, async (req, res) => {
     const { email, senha, lembrar, turnstileToken } = req.body || {};
     const ip = getClientIp(req) || "desconhecido";
@@ -1774,6 +1928,11 @@ Retorne exclusivamente um JSON com este formato:
     const turnstile = await verifyTurnstileToken(turnstileToken, ip);
     if (!turnstile.ok) {
       return res.status(403).json({ error: turnstile.reason });
+    }
+
+    // Conta exclusiva de administrador nunca autentica por JSON local
+    if (cleanEmail === getExclusiveAdminEmail()) {
+      return res.status(401).json({ error: "E-mail ou senha incorretos." });
     }
 
     const registro = tentativasLogin.get(cleanEmail);
@@ -1808,12 +1967,8 @@ Retorne exclusivamente um JSON com este formato:
     tentativasLogin.delete(cleanEmail);
 
     const uid = existente.uid || "user_" + randomBytes(8).toString("hex");
-    if (!existente.uid) {
-      existente.uid = uid;
-      salvarCredenciais(credenciais);
-    }
-
-    const role = existente.role === "admin" ? "admin" : "user";
+    // Nunca conceder admin a partir de arquivo JSON legado
+    const role: "user" = "user";
     const username = cleanEmail.split("@")[0];
     const displayName = existente.nome || username.charAt(0).toUpperCase() + username.slice(1);
 
@@ -1824,18 +1979,11 @@ Retorne exclusivamente um JSON com este formato:
       lembrar: Boolean(lembrar),
     });
 
-    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
-    res.cookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: isHttps,
-      sameSite: isHttps ? "none" : "lax",
-      ...(isHttps ? { partitioned: true } : {}),
-      maxAge: lembrar ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000,
-    } as any);
+    res.cookie(SESSION_COOKIE_NAME, token, buildSessionCookieOptions(req, Boolean(lembrar)));
 
     logSecurityEvent({
       level: "info",
-      event: "auth_login_success",
+      event: "legacy_bridge_login_success",
       actor: maskEmail(cleanEmail),
       ip,
       path: req.path,
@@ -1846,6 +1994,7 @@ Retorne exclusivamente um JSON com este formato:
     return res.json({
       success: true,
       token,
+      legacyMigrationNotice: true,
       user: { uid, email: cleanEmail, displayName, role, lembrar: Boolean(lembrar) },
     });
   });
@@ -2056,11 +2205,20 @@ Retorne exclusivamente um JSON com este formato:
       } catch {}
     }
     const subscription = getVerifiedSubscription(authUser.uid, authUser.email);
+    const isExclusiveAdmin = isVerifiedExclusiveAdmin({
+      uid: authUser.uid,
+      email: authUser.email,
+      emailVerified: authUser.emailVerified,
+    });
     return res.json({
       uid: user.uid,
       nome: user.nome,
       email: user.email,
       role: authUser.role,
+      emailVerified: Boolean(authUser.emailVerified),
+      statusConta: authUser.statusConta || "ativo",
+      isExclusiveAdmin,
+      twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
       hasActiveSubscription: authUser.hasActiveSubscription,
       subscription,
       onboarding_completo: user.onboarding_completo,
@@ -2413,12 +2571,195 @@ Retorne APENAS um objeto JSON no formato:
     });
   });
 
-  // ===== CONSOLIDADO PARA O DASHBOARD E LOGS DE AUDITORIA (ADMIN ONLY) =====
+  // ===== TELEMETRIA DE ERROS & PAINEL ADMINISTRATIVO (ADMIN ONLY) =====
   const PRECO_MENSAL = 29.9;
+  const clientErrorLogs: Array<{
+    ts: string;
+    message: string;
+    source?: string;
+    uid?: string;
+  }> = [];
+
+  const telemetryRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 15,
+    keyPrefix: "telemetry",
+  });
+
+  app.post("/api/telemetry/client-error", telemetryRateLimiter, async (req, res) => {
+    const authUser = await resolveAuthenticatedUser(req);
+    const rawMsg = typeof req.body?.message === "string" ? req.body.message.slice(0, 280) : "Erro desconhecido";
+    const rawSource = typeof req.body?.source === "string" ? req.body.source.slice(0, 120) : "client";
+    const sanitized = sanitizeAuditDetail({ message: rawMsg, source: rawSource }) as {
+      message?: string;
+      source?: string;
+    };
+
+    clientErrorLogs.unshift({
+      ts: new Date().toISOString(),
+      message: sanitized?.message || "Erro registrado",
+      source: sanitized?.source || "client",
+      uid: authUser?.uid ? authUser.uid.slice(0, 16) : undefined,
+    });
+    if (clientErrorLogs.length > 100) clientErrorLogs.length = 100;
+
+    return res.json({ ok: true });
+  });
 
   app.get("/api/admin/audit-logs", requireAdmin, (req, res) => {
     const limit = Number(req.query.limit) || 100;
     return res.json({ logs: getRecentAuditLogs(limit) });
+  });
+
+  app.get("/api/admin/overview", requireAdmin, (_req, res) => {
+    let usuariosServer: Record<string, any> = {};
+    try {
+      const rawUsers = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "usuarios.json"), "utf-8"));
+      if (rawUsers && typeof rawUsers === "object") usuariosServer = rawUsers;
+    } catch {}
+
+    let subsMap: Record<string, any> = {};
+    try {
+      const rawSubs = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "subscriptions.json"), "utf-8"));
+      if (rawSubs && typeof rawSubs === "object") subsMap = rawSubs;
+    } catch {}
+
+    let paymentsMap: Record<string, any> = {};
+    try {
+      const rawPay = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "mp_payments.json"), "utf-8"));
+      if (rawPay && typeof rawPay === "object") paymentsMap = rawPay;
+    } catch {}
+
+    const uniqueSubs = new Map<string, any>();
+    for (const [k, s] of Object.entries(subsMap)) {
+      if (!s || typeof s !== "object") continue;
+      const uid = s.uid || k;
+      if (!uniqueSubs.has(uid)) uniqueSubs.set(uid, s);
+    }
+
+    const now = Date.now();
+    const subscriptionsList = Array.from(uniqueSubs.values());
+    const activeSubs = subscriptionsList.filter(
+      (s) => s.status === "approved" && (!s.expiresAt || new Date(s.expiresAt).getTime() > now)
+    );
+    const expiredSubs = subscriptionsList.filter(
+      (s) => s.expiresAt && new Date(s.expiresAt).getTime() <= now
+    );
+
+    const recentAudit = getRecentAuditLogs(50);
+    const securityAlerts = recentAudit.filter((l) => l.level === "critical" || l.level === "warn");
+
+    return res.json({
+      serverUsersCount: Object.keys(usuariosServer).length,
+      activeSubscriptionsCount: activeSubs.length,
+      expiredSubscriptionsCount: expiredSubs.length,
+      paymentsCount: Object.keys(paymentsMap).length,
+      vipKeysConfiguredCount: carregarChavesVIP().length,
+      recentAuditCount: recentAudit.length,
+      securityAlertsCount: securityAlerts.length,
+      clientErrors: clientErrorLogs.slice(0, 30),
+      subscriptions: subscriptionsList.slice(0, 100),
+      payments: Object.values(paymentsMap).slice(-50).reverse(),
+      twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
+    });
+  });
+
+  app.get("/api/admin/vip-keys", requireAdmin, (_req, res) => {
+    const fileKeys = carregarChavesVIPArquivo();
+    const envKeysCount = (process.env.VIP_KEYS || "")
+      .split(",")
+      .map((k) => k.trim())
+      .filter((k) => Boolean(k) && !DEFAULT_EXPOSED_VIP_KEYS.has(k.toUpperCase())).length;
+    return res.json({
+      fileKeys,
+      envKeysCount,
+      totalActive: carregarChavesVIP().length,
+    });
+  });
+
+  app.post("/api/admin/vip-keys", requireAdmin, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const chave = String(req.body?.chave || "").trim().toUpperCase();
+    if (!/^[A-Z0-9-]{6,32}$/.test(chave)) {
+      return res.status(400).json({ erro: "Use de 6 a 32 caracteres (A-Z, 0-9 ou hífen)." });
+    }
+    if (DEFAULT_EXPOSED_VIP_KEYS.has(chave)) {
+      return res.status(400).json({ erro: "Chave padrão insegura rejeitada." });
+    }
+    const existing = carregarChavesVIPArquivo();
+    if (existing.includes(chave)) {
+      return res.status(409).json({ erro: "Esta chave VIP já está cadastrada." });
+    }
+    salvarChavesVIPArquivo([...existing, chave]);
+    logSecurityEvent({
+      level: "info",
+      event: "admin_vip_key_added",
+      actor: authUser?.email || "admin_key",
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 201,
+      detail: { keyPrefix: chave.slice(0, 4) },
+    });
+    return res.status(201).json({ success: true, fileKeys: carregarChavesVIPArquivo() });
+  });
+
+  app.delete("/api/admin/vip-keys/:key", requireAdmin, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const target = String(req.params.key || "").trim().toUpperCase();
+    const existing = carregarChavesVIPArquivo();
+    const updated = existing.filter((k) => k !== target);
+    salvarChavesVIPArquivo(updated);
+    logSecurityEvent({
+      level: "warn",
+      event: "admin_vip_key_removed",
+      actor: authUser?.email || "admin_key",
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+      detail: { keyPrefix: target.slice(0, 4) },
+    });
+    return res.json({ success: true, fileKeys: updated });
+  });
+
+  app.post("/api/admin/security/revoke-user", requireAdmin, (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const targetUid = String(req.body?.uid || "").trim();
+    const targetEmail = String(req.body?.email || "").trim().toLowerCase();
+    const action = req.body?.action === "unblock" ? "unblock" : "revoke_or_block";
+
+    if (!targetUid && !targetEmail) {
+      return res.status(400).json({ erro: "Informe uid ou email do usuário." });
+    }
+    if (targetEmail && targetEmail === getExclusiveAdminEmail()) {
+      return res.status(400).json({ erro: "A conta do administrador exclusivo não pode ser bloqueada." });
+    }
+
+    if (action === "revoke_or_block") {
+      revokeAllUserSessions(targetUid, targetEmail || undefined);
+    }
+
+    logSecurityEvent({
+      level: "warn",
+      event: action === "unblock" ? "admin_user_unblocked" : "admin_user_revoked_or_blocked",
+      actor: authUser?.email || "admin_key",
+      ip: getClientIp(req),
+      path: req.path,
+      method: req.method,
+      status: 200,
+      detail: { targetUid, targetEmail: targetEmail || undefined },
+    });
+
+    return res.json({ success: true, action });
+  });
+
+  app.get("/api/admin/migration-simulation", requireAdmin, (_req, res) => {
+    const report = simulateLegacyMigration({
+      dataDir: DATA_DIR,
+      createBackupSnapshot: false,
+    });
+    return res.json(report);
   });
 
   app.get("/api/admin/metrics", requireAdmin, (_req, res) => {

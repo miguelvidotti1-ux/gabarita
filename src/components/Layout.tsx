@@ -28,7 +28,8 @@ import {
   Info,
   Headphones,
   Mic,
-  Zap
+  Zap,
+  ShieldCheck
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import VestibularProLogo from './VestibularProLogo';
@@ -46,11 +47,22 @@ interface LayoutProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   user: any;
+  isExclusiveAdmin?: boolean;
+  topBanner?: React.ReactNode;
   onLogout?: () => void;
   onOpenPrivacy?: () => void;
 }
 
-export default function Layout({ children, activeTab, setActiveTab, user, onLogout, onOpenPrivacy }: LayoutProps) {
+export default function Layout({
+  children,
+  activeTab,
+  setActiveTab,
+  user,
+  isExclusiveAdmin = false,
+  topBanner,
+  onLogout,
+  onOpenPrivacy,
+}: LayoutProps) {
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = React.useState(false);
   const [isConfigOpen, setIsConfigOpen] = React.useState(false);
@@ -165,6 +177,9 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
           onClick: () => window.dispatchEvent(new CustomEvent('abrir-onboarding'))
         },
         { id: 'planos', label: 'Plano & Assinatura', icon: Crown },
+        ...(isExclusiveAdmin
+          ? [{ id: 'admin', label: 'Painel Admin', icon: ShieldCheck, isNew: true }]
+          : []),
         { id: 'sobre', label: 'Sobre o App', icon: Info },
       ]
     }
@@ -205,7 +220,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
   };
 
   const displayName = profileData?.displayName || user?.displayName || 'Estudante';
-  const displayRole = user?.role === 'admin' ? 'Administrador' : 'Assinante Gabarita';
+  const displayRole = isExclusiveAdmin ? 'Administrador Verificado' : 'Assinante Gabarita';
 
   const getInitials = () => {
     if (displayName) {
@@ -454,6 +469,7 @@ export default function Layout({ children, activeTab, setActiveTab, user, onLogo
           transition={{ duration: 0.2 }}
           className="max-w-7xl mx-auto"
         >
+          {topBanner}
           {children}
         </motion.div>
       </main>

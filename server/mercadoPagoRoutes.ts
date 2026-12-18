@@ -11,6 +11,7 @@ import {
   timingSafeEqualStr,
 } from "./securityMiddleware";
 import {
+  handlePaymentRefundOrChargeback,
   isPaymentAlreadyActivated,
   recordActivatedSubscription,
 } from "./subscriptionStore";
@@ -116,7 +117,7 @@ export function resolveAuthoritativePlan(planId: unknown): PlanoConfig | null {
 
 export function verifyMercadoPagoWebhookSignature(req: Request, dataId: string): boolean {
   const webhookSecret = (process.env.MP_WEBHOOK_SECRET || "").trim();
-  if (!webhookSecret) return true; // Optional unless MP_WEBHOOK_SECRET is configured
+  if (!webhookSecret) return false; // Fail closed if secret is not configured in production
 
   const xSig = req.headers["x-signature"];
   const xReqId = req.headers["x-request-id"];
@@ -280,11 +281,17 @@ mercadoPagoRouter.post("/criar-preferencia", requireAuth, checkoutRateLimiter, a
     }
 
     const authUser = (req as AuthenticatedRequest).authUser!;
-    const { planId, userName } = req.body || {};
+    const { planId, userName, couponCode, cupom } = req.body || {};
     const planConfig = resolveAuthoritativePlan(planId);
     if (!planConfig) {
       return res.status(400).json({ erro: "Plano selecionado inválido." });
     }
+
+    if ((couponCode && String(couponCode).trim()) || (cupom && String(cupom).trim())) {
+      return res.status(400).json({ erro: "Cupons de desconto não são suportados nesta modalidade." });
+    }
+
+    const finalPrice = planConfig.price;
 
     const effectiveEmail = (authUser.email || "").trim().toLowerCase().slice(0, 160);
     const effectiveName = (typeof userName === "string" ? userName.trim() : "Estudante Gabarita").slice(0, 120);
@@ -301,7 +308,7 @@ mercadoPagoRouter.post("/criar-preferencia", requireAuth, checkoutRateLimiter, a
           description: `Assinatura de estudos preparatórios Gabarita (${planConfig.nome})`,
           quantity: 1,
           currency_id: "BRL",
-          unit_price: Number(planConfig.price.toFixed(2)),
+          unit_price: Number(finalPrice.toFixed(2)),
         },
       ],
       payer: {
@@ -915,6 +922,17 @@ mercadoPagoRouter.post("/webhook", async (req: Request, res: Response) => {
             });
           }
         }
+      } else if (paymentData.status === "refunded" || paymentData.status === "charged_back") {
+        handlePaymentRefundOrChargeback(paymentId);
+        logSecurityEvent({
+          level: "warn",
+          event: "mp_payment_refunded_or_charged_back",
+          ip: getClientIp(req),
+          path: req.path,
+          method: req.method,
+          status: 200,
+          detail: { paymentId, status: paymentData.status },
+        });
       }
     }
   } catch (err) {

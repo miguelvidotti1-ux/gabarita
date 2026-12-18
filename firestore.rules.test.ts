@@ -28,26 +28,43 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
     expect(rulesContent).toMatch(/match \/test\/\{testId\}\s*\{[\s\S]*?allow get:\s*if testId == 'connection';[\s\S]*?allow list, write:\s*if false;/);
   });
 
-  it('requires email_verified == true for bootstrap admin email and never trusts unverified email claim', () => {
+  it('enforces exclusive verified bootstrap admin email and never trusts mutable user doc role', () => {
     const adminBlock = rulesContent.match(/function isAdmin\(\)\s*\{[\s\S]*?\n\s*\}/)?.[0] || '';
     expect(adminBlock).toContain("request.auth.token.email == 'miguelvidotti1@gmail.com'");
     expect(adminBlock).toContain('request.auth.token.email_verified == true');
+    expect(adminBlock).not.toContain(".data.role == 'admin'");
   });
 
   it('isolates /users/{userId} PII from cross-user reads and non-admin directory listing', () => {
-    const usersBlock = rulesContent.match(/match \/users\/\{userId\}\s*\{[\s\S]*?\n\s*match \/progress/)?.[0] || '';
+    const usersBlock = rulesContent.match(/match \/users\/\{userId\}\s*\{[\s\S]*?\n\s*match \/progresso/)?.[0] || '';
     expect(usersBlock).toContain('allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());');
     expect(usersBlock).toContain('allow list: if isAdmin();');
     expect(usersBlock).not.toMatch(/allow read:\s*if isSignedIn\(\)/);
+    expect(usersBlock).toContain("existing().statusConta != 'bloqueado'");
   });
 
-  it('blocks self-assigned admin role and client-side subscription/payment tampering (Dirty Dozen #4 & #5)', () => {
+  it('blocks self-assigned admin role, statusConta mutation, and client-side subscription/payment tampering (Dirty Dozen #4 & #5)', () => {
     expect(rulesContent).toContain('function hasNoPrivilegedUserFields(data)');
     expect(rulesContent).toContain("!('activePlanId' in data)");
     expect(rulesContent).toContain("!('paymentStatus' in data)");
+    expect(rulesContent).toContain("(!('statusConta' in data) || data.statusConta == 'ativo')");
     expect(rulesContent).toContain(
-      "!incoming().diff(existing()).affectedKeys().hasAny([\n              'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus', 'paymentProvider', 'paymentId'\n            ])"
+      "'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus', 'paymentProvider', 'paymentId', 'statusConta'"
     );
+  });
+
+  it('restricts /subscriptions/{userId} writes and /adminLogs/{logId} access strictly to admin and blocks log tampering', () => {
+    const subsBlock = rulesContent.match(/match \/subscriptions\/\{userId\}\s*\{[\s\S]*?\n\s*\}/)?.[0] || '';
+    expect(subsBlock).toContain('allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());');
+    expect(subsBlock).toContain('allow list: if isAdmin();');
+    expect(subsBlock).toContain('allow create, update: if isValidId(userId) && isValidSubscription(incoming()) && isAdmin();');
+    expect(subsBlock).toContain('allow delete: if isValidId(userId) && isAdmin();');
+
+    const logsBlock = rulesContent.match(/match \/adminLogs\/\{logId\}\s*\{[\s\S]*?\n\s*\}/)?.[0] || '';
+    expect(logsBlock).toContain('allow get: if isValidId(logId) && isAdmin();');
+    expect(logsBlock).toContain('allow list: if isAdmin();');
+    expect(logsBlock).toContain('allow create: if isValidId(logId) && isValidAdminLog(incoming()) && isAdmin();');
+    expect(logsBlock).toContain('allow update, delete: if false;');
   });
 
   it('enforces Path Variable Hardening (isValidId / isValidDocKey) and strict schema validation helpers', () => {
@@ -57,6 +74,13 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
     expect(rulesContent).toContain('isValidEssay(incoming())');
     expect(rulesContent).toContain('isValidQuizResult(incoming())');
     expect(rulesContent).toContain('isValidWeeklyParticipation(incoming())');
+    expect(rulesContent).toContain('isValidProgressoUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidRedacaoUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidSimuladoUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidFlashcardUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidCronogramaUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidDesempenhoUsuario(incoming(), userId)');
+    expect(rulesContent).toContain('isValidConquistaUsuario(incoming(), userId)');
   });
 
   it('locks global vestibular_events and weekly_challenges writes to admins only (Dirty Dozen #10)', () => {
@@ -90,7 +114,16 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
   it('covers every collection path declared in firebase-blueprint.json and documents Dirty Dozen in security_spec.md', () => {
     const expectedMatchHeaders = [
       'match /test/{testId}',
+      'match /subscriptions/{userId}',
+      'match /adminLogs/{logId}',
       'match /users/{userId}',
+      'match /progresso/{docId}',
+      'match /redacoes/{docId}',
+      'match /simulados/{docId}',
+      'match /flashcards/{docId}',
+      'match /cronogramas/{docId}',
+      'match /desempenho/{docId}',
+      'match /conquistas/{docId}',
       'match /progress/{progressId}',
       'match /subject_performance/{subject}',
       'match /goals/{goalId}',
@@ -120,7 +153,7 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
     for (const header of expectedMatchHeaders) {
       expect(rulesContent).toContain(header);
     }
-    expect(Object.keys(blueprint.firestore).length).toBeGreaterThanOrEqual(27);
+    expect(Object.keys(blueprint.firestore).length).toBeGreaterThanOrEqual(36);
     expect(fs.existsSync(specPath)).toBe(true);
     const questoesBlock = rulesContent.match(/match \/questoes\/\{questaoId\}\s*\{[\s\S]*?\n\s*\}/)?.[0] || '';
     expect(questoesBlock).toContain('allow get: if isValidId(questaoId) && isAdmin();');

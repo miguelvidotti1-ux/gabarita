@@ -10,15 +10,24 @@
     },
     "User": {
       "title": "User",
-      "description": "User profile information with PII isolated to owner and verified admins",
+      "description": "User profile information with PII isolated to owner and verified admin",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 256 },
+        "nome": { "type": "string", "maxLength": 128 },
         "displayName": { "type": "string", "maxLength": 128 },
+        "telefone": { "type": "string", "maxLength": 32 },
+        "fotoPerfil": { "type": "string", "maxLength": 2000000 },
+        "photoUrl": { "type": "string", "maxLength": 2000000 },
+        "dataCadastro": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "ultimoAcesso": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "emailVerificado": { "type": "boolean" },
+        "statusConta": { "type": "string", "enum": ["ativo", "bloqueado", "suspenso"] },
+        "preferencias": { "type": "object" },
+        "objetivoVestibular": { "type": "string", "maxLength": 128 },
         "bio": { "type": "string", "maxLength": 2000 },
         "dailyGoalMinutes": { "type": "number" },
-        "photoUrl": { "type": "string", "maxLength": 2000000 },
         "avatarColor": { "type": "string", "maxLength": 64 },
         "vestibulares": { "type": "array" },
         "focusAreas": { "type": "array" },
@@ -36,10 +45,140 @@
         "paymentStatus": { "type": "string", "maxLength": 64 },
         "paymentProvider": { "type": "string", "maxLength": 64 },
         "paymentId": { "type": "string", "maxLength": 128 },
+        "revokedBefore": { "type": "number" },
+        "lgpdConsentimentoEm": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "faixaEtaria": { "type": "string", "enum": ["menor_18", "maior_18"] },
+        "consentimentoResponsavel": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 128 }
       },
       "required": ["uid", "email"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Private user subscription record writable exclusively by verified admin/authorized backend",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "plano": { "type": "string", "enum": ["mensal", "trimestral", "semestral", "anual", "vip_pro", "gratuito"] },
+        "status": { "type": "string", "enum": ["ativo", "vencido", "cancelado", "pendente"] },
+        "inicio": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "vencimento": { "type": "string", "format": "date-time", "maxLength": 128 },
+        "pagamentoConfirmado": { "type": "boolean" },
+        "provider": { "type": "string", "maxLength": 64 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "atualizadoEm": { "type": "string", "format": "date-time", "maxLength": 128 }
+      },
+      "required": ["uid", "plano", "status", "pagamentoConfirmado"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Immutable administrative action audit trail",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 256 },
+        "acao": { "type": "string", "maxLength": 128 },
+        "alvoUid": { "type": "string", "maxLength": 128 },
+        "detalhes": { "type": "string", "maxLength": 1000 },
+        "criadoEm": { "type": "string", "format": "date-time", "maxLength": 128 }
+      },
+      "required": ["adminUid", "acao", "criadoEm"]
+    },
+    "ProgressoUsuario": {
+      "title": "ProgressoUsuario",
+      "description": "Student general progress subcollection entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "titulo": { "type": "string", "maxLength": 160 },
+        "percentual": { "type": "number" },
+        "xp": { "type": "number" },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "atualizadoEm"]
+    },
+    "RedacaoUsuario": {
+      "title": "RedacaoUsuario",
+      "description": "Student essay record inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "tema": { "type": "string", "maxLength": 512 },
+        "texto": { "type": "string", "maxLength": 15000 },
+        "notaFinal": { "type": "number" },
+        "status": { "type": "string", "enum": ["rascunho", "corrigida"] },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "tema", "status"]
+    },
+    "SimuladoUsuario": {
+      "title": "SimuladoUsuario",
+      "description": "Student mock exam record inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "vestibular": { "type": "string", "maxLength": 64 },
+        "acertos": { "type": "number" },
+        "totalQuestoes": { "type": "number" },
+        "nota": { "type": "number" },
+        "realizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "acertos", "totalQuestoes"]
+    },
+    "FlashcardUsuario": {
+      "title": "FlashcardUsuario",
+      "description": "Student flashcard item inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "trilhaId": { "type": "string", "maxLength": 128 },
+        "frente": { "type": "string", "maxLength": 1000 },
+        "verso": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["novo", "revisar", "dominado"] },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "frente", "verso"]
+    },
+    "CronogramaUsuario": {
+      "title": "CronogramaUsuario",
+      "description": "Student study schedule inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "semana": { "type": "integer" },
+        "topico": { "type": "string", "maxLength": 256 },
+        "horasPrevistas": { "type": "number" },
+        "concluido": { "type": "boolean" },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "semana"]
+    },
+    "DesempenhoUsuario": {
+      "title": "DesempenhoUsuario",
+      "description": "Student subject performance inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "materia": { "type": "string", "maxLength": 128 },
+        "acertos": { "type": "number" },
+        "total": { "type": "number" },
+        "percentual": { "type": "number" },
+        "atualizadoEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "materia", "acertos", "total"]
+    },
+    "ConquistaUsuario": {
+      "title": "ConquistaUsuario",
+      "description": "Student achievement entry inside private subcollection",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "codigo": { "type": "string", "maxLength": 128 },
+        "titulo": { "type": "string", "maxLength": 160 },
+        "desbloqueadaEm": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "codigo", "desbloqueadaEm"]
     },
     "Exam": {
       "title": "Exam",
@@ -437,6 +576,42 @@
     "/users/{userId}": {
       "schema": "User",
       "description": "User profiles (owner or verified admin read only)"
+    },
+    "/subscriptions/{userId}": {
+      "schema": "Subscription",
+      "description": "User subscriptions writable strictly by verified admin/authorized backend"
+    },
+    "/adminLogs/{logId}": {
+      "schema": "AdminLog",
+      "description": "Immutable administrative audit logs"
+    },
+    "/users/{userId}/progresso/{docId}": {
+      "schema": "ProgressoUsuario",
+      "description": "Private student general progress subcollection"
+    },
+    "/users/{userId}/redacoes/{docId}": {
+      "schema": "RedacaoUsuario",
+      "description": "Private student essays subcollection"
+    },
+    "/users/{userId}/simulados/{docId}": {
+      "schema": "SimuladoUsuario",
+      "description": "Private student mock exams subcollection"
+    },
+    "/users/{userId}/flashcards/{docId}": {
+      "schema": "FlashcardUsuario",
+      "description": "Private student flashcards subcollection"
+    },
+    "/users/{userId}/cronogramas/{docId}": {
+      "schema": "CronogramaUsuario",
+      "description": "Private student schedules subcollection"
+    },
+    "/users/{userId}/desempenho/{docId}": {
+      "schema": "DesempenhoUsuario",
+      "description": "Private student performance metrics subcollection"
+    },
+    "/users/{userId}/conquistas/{docId}": {
+      "schema": "ConquistaUsuario",
+      "description": "Private student achievements subcollection"
     },
     "/exams/{examId}": {
       "schema": "Exam",

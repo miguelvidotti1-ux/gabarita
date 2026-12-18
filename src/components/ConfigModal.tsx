@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Check, ShieldCheck } from 'lucide-react';
+import { X, Check, ShieldCheck, KeyRound, Eye, EyeOff } from 'lucide-react';
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
+import { auth } from '../firebase';
+import { authFetch } from '../utils/authFetch';
 import { useTheme } from '../hooks/useTheme';
 
 interface ConfigModalProps {
@@ -14,6 +17,18 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
   const { theme, toggleTheme } = useTheme();
   const [notifications, setNotifications] = useState(true);
   const [completionSound, setCompletionSound] = useState(true);
+
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const currentUser = auth.currentUser;
+  const hasPasswordProvider = Boolean(
+    currentUser?.providerData?.some((p) => p.providerId === 'password')
+  );
 
   useEffect(() => {
     const savedNotif = localStorage.getItem('vesthub_notif_pref');
@@ -29,6 +44,55 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
     onToast('success', 'Configurações salvas!');
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !currentUser.email) {
+      onToast('error', 'Entre novamente com sua conta para alterar a senha.');
+      return;
+    }
+    if (!currentPassword) {
+      onToast('error', 'Informe sua senha atual para confirmação.');
+      return;
+    }
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      onToast('error', 'A nova senha deve ter pelo menos 8 caracteres, com letras e números.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      onToast('error', 'A confirmação da nova senha não coincide.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+      await reauthenticateWithCredential(currentUser, credential);
+      await updatePassword(currentUser, newPassword);
+      await authFetch('/api/auth/logout-all', { method: 'POST' }).catch(() => {});
+      await authFetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lembrar: true }),
+      }).catch(() => {});
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setShowPasswordForm(false);
+      onToast('success', 'Senha alterada com segurança! Sessões antigas foram invalidadas.');
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        onToast('error', 'A senha atual informada está incorreta.');
+      } else if (code === 'auth/requires-recent-login') {
+        onToast('error', 'Por segurança, faça login novamente antes de trocar a senha.');
+      } else {
+        onToast('error', 'Não foi possível atualizar a senha agora.');
+      }
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -42,10 +106,10 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
             exit={{ opacity: 0, scale: 0.95, y: 15 }}
             transition={{ duration: 0.25, ease: 'easeOut' }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[600px] bg-[var(--bg-modal)] rounded-2xl shadow-2xl border border-[var(--border-light)] overflow-hidden flex flex-col"
+            className="w-full max-w-[600px] max-h-[90vh] bg-[var(--bg-modal)] rounded-2xl shadow-2xl border border-[var(--border-light)] overflow-hidden flex flex-col"
           >
             {/* Header */}
-            <div className="px-7 py-5 border-b border-[var(--border-light)] flex items-center justify-between">
+            <div className="px-7 py-5 border-b border-[var(--border-light)] flex items-center justify-between shrink-0">
               <h2 className="text-xl font-bold text-[var(--text-main)]">
                 Configurações
               </h2>
@@ -59,7 +123,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
             </div>
 
             {/* Body */}
-            <div className="p-7 space-y-5">
+            <div className="p-7 space-y-5 overflow-y-auto">
               {/* Notificações */}
               <div className="flex items-center justify-between py-3.5 border-b border-[var(--border-light)]">
                 <div>
@@ -127,6 +191,81 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
                 </div>
               </div>
 
+              {/* Alteração segura de senha */}
+              <div className="py-3.5 border-b border-[var(--border-light)] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-main)]">
+                      Segurança e Senha
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                      {hasPasswordProvider
+                        ? 'Altere sua senha exigindo confirmação da senha atual'
+                        : 'Sua conta utiliza acesso federado Google (gerenciada pelo provedor)'}
+                    </div>
+                  </div>
+                  {hasPasswordProvider && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswordForm((prev) => !prev)}
+                      className="px-3.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-main)] cursor-pointer hover:border-blue-500 transition-colors inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <KeyRound size={14} className="text-blue-400" />
+                      <span>{showPasswordForm ? 'Fechar' : 'Alterar Senha'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {hasPasswordProvider && showPasswordForm && (
+                  <form onSubmit={handleChangePassword} className="p-4 rounded-xl bg-[var(--bg-hover)] border border-[var(--border-light)] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[var(--text-main)]">Atualizar senha da conta</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPasswords((v) => !v)}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {showPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
+                        <span>{showPasswords ? 'Ocultar' : 'Mostrar'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type={showPasswords ? 'text' : 'password'}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Senha atual"
+                      autoComplete="current-password"
+                      className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-input,var(--bg-card))] text-xs text-[var(--text-main)] outline-none"
+                    />
+                    <input
+                      type={showPasswords ? 'text' : 'password'}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Nova senha (mín. 8 caracteres, letras e números)"
+                      autoComplete="new-password"
+                      className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-input,var(--bg-card))] text-xs text-[var(--text-main)] outline-none"
+                    />
+                    <input
+                      type={showPasswords ? 'text' : 'password'}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Confirme a nova senha"
+                      autoComplete="new-password"
+                      className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-input,var(--bg-card))] text-xs text-[var(--text-main)] outline-none"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={changingPassword}
+                        className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {changingPassword ? 'Atualizando...' : 'Confirmar nova senha'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
               {/* Privacidade e LGPD */}
               {onOpenPrivacy && (
                 <div className="flex items-center justify-between py-3.5">
@@ -154,7 +293,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
             </div>
 
             {/* Footer */}
-            <div className="px-7 py-5 border-t border-[var(--border-light)] flex items-center justify-end gap-3 bg-[var(--bg-card)]">
+            <div className="px-7 py-5 border-t border-[var(--border-light)] flex items-center justify-end gap-3 bg-[var(--bg-card)] shrink-0">
               <button
                 type="button"
                 onClick={onClose}

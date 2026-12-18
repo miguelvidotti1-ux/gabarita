@@ -1,10 +1,20 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { PLANOS_CONFIG, PlanoId } from "../shared/planos";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+let runtimeVitestDataDir: string | null = null;
+if (process.env.VITEST === "true") {
+  runtimeVitestDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gabarita-pay-test-"));
+}
+
+const DATA_DIR = runtimeVitestDataDir || path.join(process.cwd(), "data");
 const SUBSCRIPTIONS_PATH = path.join(DATA_DIR, "subscriptions.json");
 const MP_PAYMENTS_PATH = path.join(DATA_DIR, "mp_payments.json");
+
+export function getActiveDataDir(): string {
+  return DATA_DIR;
+}
 
 export interface VerifiedSubscriptionRecord {
   uid: string;
@@ -25,6 +35,7 @@ export interface ActivatedPaymentRecord {
   planId: string;
   amount: number;
   activatedAt: string;
+  status?: "approved" | "refunded" | "charged_back";
 }
 
 function readJsonFile<T>(filePath: string, fallback: T): T {
@@ -61,6 +72,12 @@ export function isPaymentAlreadyActivated(paymentId: string): ActivatedPaymentRe
   return map[String(paymentId)] || null;
 }
 
+export function isPaymentRefundedTerminal(paymentId: string): boolean {
+  const map = readJsonFile<Record<string, ActivatedPaymentRecord>>(MP_PAYMENTS_PATH, {});
+  const record = map[String(paymentId)];
+  return Boolean(record && (record.status === "refunded" || record.status === "charged_back"));
+}
+
 export function recordActivatedSubscription(params: {
   paymentId: string;
   uid: string;
@@ -70,6 +87,12 @@ export function recordActivatedSubscription(params: {
   amount?: number;
 }): { alreadyActivated: boolean; record: VerifiedSubscriptionRecord } {
   const paymentKey = String(params.paymentId);
+
+  // Recuse explicitly if paymentId is terminal refunded or charged_back before any write or success
+  if (isPaymentRefundedTerminal(paymentKey)) {
+    throw new Error("Pagamento estornado (terminal). Ativação recusada.");
+  }
+
   const payments = readJsonFile<Record<string, ActivatedPaymentRecord>>(MP_PAYMENTS_PATH, {});
   const subs = readJsonFile<Record<string, VerifiedSubscriptionRecord>>(SUBSCRIPTIONS_PATH, {});
 
@@ -102,6 +125,7 @@ export function recordActivatedSubscription(params: {
     planId: params.planId,
     amount: Number(params.amount || 0),
     activatedAt: now.toISOString(),
+    status: "approved",
   };
   writeJsonFile(MP_PAYMENTS_PATH, payments);
 
@@ -140,6 +164,72 @@ export function getVerifiedSubscription(uid?: string, email?: string): VerifiedS
     return null;
   }
   return candidate;
+}
+
+
+export function handlePaymentRefundOrChargeback(paymentId: string, status: "refunded" | "charged_back" = "refunded"): { revoked: boolean; remainingActive: boolean } {
+  const paymentKey = String(paymentId);
+  const payments = readJsonFile<Record<string, ActivatedPaymentRecord>>(MP_PAYMENTS_PATH, {});
+  const subs = readJsonFile<Record<string, VerifiedSubscriptionRecord>>(SUBSCRIPTIONS_PATH, {});
+
+  const existing = payments[paymentKey];
+  if (!existing) {
+    // Persist terminal refunded marker even if notice arrived before approval record
+    payments[paymentKey] = {
+      paymentId: paymentKey,
+      uid: "unknown",
+      planId: "unknown",
+      amount: 0,
+      activatedAt: new Date().toISOString(),
+      status,
+    };
+    writeJsonFile(MP_PAYMENTS_PATH, payments);
+    return { revoked: true, remainingActive: false };
+  }
+
+  // Mark as terminal refunded/charged_back instead of deleting
+  existing.status = status;
+  payments[paymentKey] = existing;
+  writeJsonFile(MP_PAYMENTS_PATH, payments);
+
+  const affectedUid = existing.uid;
+  const affectedEmail = existing.email;
+
+  // Recalculate other valid active payments excluding terminal refunds/chargebacks
+  const now = Date.now();
+  let hasOtherActive = false;
+  let latestSub: VerifiedSubscriptionRecord | null = null;
+
+  for (const [pKey, p] of Object.entries(payments)) {
+    if (p.status === "refunded" || p.status === "charged_back") continue;
+    if (p.uid === affectedUid || (affectedEmail && p.email === affectedEmail)) {
+      const pExpires = new Date(p.activatedAt).getTime() + getPlanDurationDays(p.planId) * 86400_000;
+      if (pExpires > now) {
+        hasOtherActive = true;
+        latestSub = {
+          uid: p.uid,
+          email: p.email,
+          planId: p.planId,
+          paymentId: pKey,
+          provider: "mercadopago",
+          status: "approved",
+          amount: p.amount,
+          activatedAt: p.activatedAt,
+          expiresAt: new Date(pExpires).toISOString(),
+        };
+      }
+    }
+  }
+
+  if (hasOtherActive && latestSub) {
+    if (affectedUid && affectedUid !== "unknown") subs[affectedUid] = latestSub;
+    if (affectedEmail) subs[`email:${affectedEmail}`] = latestSub;
+    writeJsonFile(SUBSCRIPTIONS_PATH, subs);
+    return { revoked: true, remainingActive: true };
+  } else {
+    deleteVerifiedSubscription(affectedUid, affectedEmail);
+    return { revoked: true, remainingActive: false };
+  }
 }
 
 export function deleteVerifiedSubscription(uid?: string, email?: string): void {

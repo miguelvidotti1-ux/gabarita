@@ -32,6 +32,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 export interface UserProfileData {
   displayName: string;
   email: string;
+  telefone?: string;
   bio: string;
   dailyGoalMinutes: number;
   photoUrl: string | null;
@@ -51,6 +52,7 @@ export interface UserProfileData {
 const DEFAULT_PROFILE: UserProfileData = {
   displayName: 'Estudante',
   email: '',
+  telefone: '',
   bio: 'Preparação focada para ENEM e vestibulares.',
   dailyGoalMinutes: 40,
   photoUrl: null,
@@ -178,11 +180,12 @@ export default function EditProfileModal({
               const data = snap.data();
               initialData = {
                 ...initialData,
-                displayName: data.displayName || initialData.displayName,
+                displayName: data.nome || data.displayName || initialData.displayName,
                 email: data.email || initialData.email,
+                telefone: data.telefone !== undefined ? String(data.telefone || '') : initialData.telefone,
                 bio: data.bio !== undefined ? data.bio : initialData.bio,
                 dailyGoalMinutes: data.dailyGoalMinutes !== undefined ? data.dailyGoalMinutes : initialData.dailyGoalMinutes,
-                photoUrl: data.photoUrl !== undefined ? data.photoUrl : initialData.photoUrl,
+                photoUrl: data.fotoPerfil !== undefined ? data.fotoPerfil : (data.photoUrl !== undefined ? data.photoUrl : initialData.photoUrl),
                 avatarColor: data.avatarColor || initialData.avatarColor,
                 vestibulares: data.vestibulares || initialData.vestibulares,
                 focusAreas: data.focusAreas || initialData.focusAreas,
@@ -311,13 +314,17 @@ export default function EditProfileModal({
             userRef,
             {
               uid: effectiveUid,
-              displayName: profile.displayName,
-              email: profile.email || auth.currentUser?.email || user?.email || '',
+              nome: profile.displayName.trim(),
+              displayName: profile.displayName.trim(),
+              email: (profile.email || auth.currentUser?.email || user?.email || '').toLowerCase(),
+              telefone: (profile.telefone || '').trim() || null,
               bio: profile.bio || '',
               dailyGoalMinutes: Number(profile.dailyGoalMinutes) || 40,
+              fotoPerfil: profile.photoUrl || null,
               photoUrl: profile.photoUrl || null,
               avatarColor: profile.avatarColor || '#2563EB',
               vestibulares: profile.vestibulares || [],
+              objetivoVestibular: profile.vestibulares?.[0] || 'ENEM',
               focusAreas: profile.focusAreas || [],
               notifications: profile.notifications || {},
               frame: profile.frame || 'padrao',
@@ -504,6 +511,24 @@ export default function EditProfileModal({
                         setProfile({ ...profile, email: e.target.value })
                       }
                       placeholder="Digite seu e-mail"
+                      className="w-full px-4 py-2.5 rounded-xl border border-[var(--border-color,#CBD5E1)] dark:border-gray-700 bg-[var(--bg-input,#FFFFFF)] dark:bg-[#111827] text-sm text-[var(--text-main)] dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--primary,#2563EB)]/30 focus:border-[var(--primary,#2563EB)]"
+                    />
+                  </div>
+
+                  {/* Telefone */}
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--text-main)] dark:text-gray-200 uppercase tracking-wider mb-1.5">
+                      Telefone (opcional)
+                    </label>
+                    <input
+                      id="input-telefone"
+                      type="tel"
+                      maxLength={24}
+                      value={profile.telefone || ''}
+                      onChange={(e) =>
+                        setProfile({ ...profile, telefone: e.target.value })
+                      }
+                      placeholder="(11) 99999-9999"
                       className="w-full px-4 py-2.5 rounded-xl border border-[var(--border-color,#CBD5E1)] dark:border-gray-700 bg-[var(--bg-input,#FFFFFF)] dark:bg-[#111827] text-sm text-[var(--text-main)] dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--primary,#2563EB)]/30 focus:border-[var(--primary,#2563EB)]"
                     />
                   </div>

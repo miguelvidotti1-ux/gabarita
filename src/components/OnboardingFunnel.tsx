@@ -16,12 +16,17 @@ import {
   Lock,
   Sparkles
 } from 'lucide-react';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  updateProfile,
+} from 'firebase/auth';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db, syncUserProfileToFirestore } from '../firebase';
 import { useTheme } from '../hooks/useTheme';
 import { MercadoPagoService } from '../services/mercadoPagoService';
 import VestibularProLogo from './VestibularProLogo';
+import { authFetch, setInMemoryAuthToken } from '../utils/authFetch';
 
 interface OnboardingFunnelProps {
   onComplete?: (userObj: any) => void;
@@ -196,26 +201,42 @@ export const OnboardingFunnel: React.FC<OnboardingFunnelProps> = ({ onComplete, 
     setLoading(true);
 
     try {
-      const res = await createUserWithEmailAndPassword(auth, emailClean, senha);
+      const cleanEmail = emailClean.toLowerCase();
+      const precheck = await fetch('/api/auth/precheck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      if (!precheck.ok) {
+        const preData = await precheck.json().catch(() => ({}));
+        setFeedback({ type: 'error', message: preData?.error || 'Não foi possível concluir o cadastro com estes dados.' });
+        setLoading(false);
+        return;
+      }
+
+      const res = await createUserWithEmailAndPassword(auth, cleanEmail, senha);
+      await updateProfile(res.user, { displayName: nomeClean }).catch(() => {});
+      await sendEmailVerification(res.user).catch(() => {});
+
+      await syncUserProfileToFirestore(res.user, {
+        nome: nomeClean,
+        lgpdConsentimentoEm: new Date().toISOString(),
+      });
+
+      setInMemoryAuthToken(null);
+      await authFetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lembrar: true }),
+      }).catch(() => {});
+
       const userObj = {
         uid: res.user.uid,
-        email: res.user.email || emailClean,
-        displayName: nomeClean
+        email: res.user.email || cleanEmail,
+        displayName: nomeClean,
+        emailVerified: res.user.emailVerified,
       };
-
-      try {
-        const userRef = doc(db, 'users', userObj.uid);
-        const userSnap = await getDoc(userRef);
-        if (!userSnap.exists()) {
-          await setDoc(userRef, {
-            uid: userObj.uid,
-            email: userObj.email,
-            displayName: userObj.displayName,
-            role: 'user',
-            createdAt: new Date().toISOString()
-          });
-        }
-      } catch (_) {}
 
       setRegisteredUser(userObj);
       setLoading(false);

@@ -6,6 +6,7 @@ import { PLANOS_IDS_VALIDOS } from '../shared/planos';
 import {
   SESSION_COOKIE_NAME,
   isAdminKeyValid,
+  isUserTokenRevoked,
   verifySessionToken,
   verifyTotpCode,
 } from './securityMiddleware';
@@ -27,7 +28,35 @@ try {
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
-const ADMIN_EMAIL_FALLBACK = (process.env.ADMIN_EMAIL || 'miguelvidotti1@gmail.com').toLowerCase();
+
+// Exclusive system owner / admin configuration (server-side only)
+export function getExclusiveAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || 'miguelvidotti1@gmail.com').trim().toLowerCase();
+}
+
+export function getExclusiveAdminUid(): string {
+  return (process.env.ADMIN_UID || '').trim();
+}
+
+export function isVerifiedExclusiveAdmin(params: {
+  uid?: string;
+  email?: string;
+  emailVerified?: boolean;
+}): boolean {
+  const email = (params.email || '').trim().toLowerCase();
+  const expectedEmail = getExclusiveAdminEmail();
+  if (!email || !expectedEmail || email !== expectedEmail) {
+    return false;
+  }
+  if (params.emailVerified !== true) {
+    return false;
+  }
+  const expectedUid = getExclusiveAdminUid();
+  if (expectedUid && params.uid !== expectedUid) {
+    return false;
+  }
+  return true;
+}
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com')
@@ -44,6 +73,8 @@ export interface VerifiedFirebaseUser {
   provider: 'firebase' | 'session';
   jti?: string;
   emailVerified?: boolean;
+  statusConta?: 'ativo' | 'bloqueado' | 'suspenso';
+  customAdminClaim?: boolean;
 }
 
 function parseFirestoreField(field: Record<string, unknown> | undefined): unknown {
@@ -64,10 +95,12 @@ export async function fetchUserFirestoreDoc(
   idToken?: string
 ): Promise<{
   role?: string;
+  statusConta?: string;
   activePlanId?: string;
   paymentStatus?: string;
   isPremium?: boolean;
   premiumUntil?: string;
+  revokedBefore?: number;
 } | null> {
   if (!FIREBASE_PROJECT_ID || !uid) return null;
   const url = `${getFirestoreRestBase()}/users/${encodeURIComponent(uid)}`;
@@ -82,10 +115,41 @@ export async function fetchUserFirestoreDoc(
     const fields = json.fields || {};
     return {
       role: parseFirestoreField(fields.role) as string | undefined,
+      statusConta: parseFirestoreField(fields.statusConta) as string | undefined,
       activePlanId: parseFirestoreField(fields.activePlanId) as string | undefined,
       paymentStatus: parseFirestoreField(fields.paymentStatus) as string | undefined,
       isPremium: parseFirestoreField(fields.isPremium) as boolean | undefined,
       premiumUntil: parseFirestoreField(fields.premiumUntil) as string | undefined,
+      revokedBefore: parseFirestoreField(fields.revokedBefore) as number | undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchUserSubscriptionFirestoreDoc(
+  uid: string,
+  idToken?: string
+): Promise<{
+  plano?: string;
+  status?: string;
+  vencimento?: string;
+  pagamentoConfirmado?: boolean;
+} | null> {
+  if (!FIREBASE_PROJECT_ID || !uid || !idToken) return null;
+  const url = `${getFirestoreRestBase()}/subscriptions/${encodeURIComponent(uid)}`;
+  try {
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as { fields?: Record<string, Record<string, unknown>> };
+    const fields = json.fields || {};
+    return {
+      plano: parseFirestoreField(fields.plano) as string | undefined,
+      status: parseFirestoreField(fields.status) as string | undefined,
+      vencimento: parseFirestoreField(fields.vencimento) as string | undefined,
+      pagamentoConfirmado: parseFirestoreField(fields.pagamentoConfirmado) as boolean | undefined,
     };
   } catch {
     return null;
@@ -113,18 +177,49 @@ export async function authenticateFirebaseUser(req: Request): Promise<VerifiedFi
     const uid = typeof payload.sub === 'string' ? payload.sub : '';
     const email = typeof payload.email === 'string' ? payload.email.toLowerCase() : '';
     const emailVerified = payload.email_verified === true;
+    const issuedAtMs = typeof payload.iat === 'number' ? payload.iat * 1000 : 0;
+    const authTimeMs = typeof payload.auth_time === 'number' ? payload.auth_time * 1000 : issuedAtMs;
     if (!uid) return null;
 
-    const userDoc = await fetchUserFirestoreDoc(uid, token);
-    const isAdmin = userDoc?.role === 'admin' || (email === ADMIN_EMAIL_FALLBACK && emailVerified);
+    if (isUserTokenRevoked(uid, email, Math.max(issuedAtMs, authTimeMs))) {
+      return null;
+    }
+
+    const [userDoc, firestoreSub] = await Promise.all([
+      fetchUserFirestoreDoc(uid, token),
+      fetchUserSubscriptionFirestoreDoc(uid, token),
+    ]);
+
+    if (userDoc?.statusConta === 'bloqueado') {
+      return null;
+    }
+    if (
+      typeof userDoc?.revokedBefore === 'number' &&
+      userDoc.revokedBefore > 0 &&
+      Math.max(issuedAtMs, authTimeMs) <= userDoc.revokedBefore
+    ) {
+      return null;
+    }
+
+    // Exclusive Admin check: NEVER trust mutable Firestore `role` field.
+    const isAdmin = isVerifiedExclusiveAdmin({ uid, email, emailVerified });
+    const customAdminClaim = payload.admin === true;
 
     const activePlan = (userDoc?.activePlanId || '').toLowerCase();
     const notExpired = !userDoc?.premiumUntil || new Date(userDoc.premiumUntil).getTime() > Date.now();
+    const firestoreSubNotExpired =
+      !firestoreSub?.vencimento || new Date(firestoreSub.vencimento).getTime() > Date.now();
+    const hasFirestoreSub = Boolean(
+      firestoreSub?.status === 'ativo' &&
+        firestoreSub?.pagamentoConfirmado === true &&
+        firestoreSubNotExpired
+    );
     const serverSub = getVerifiedSubscription(uid, email);
 
     const hasActiveSubscription =
       isAdmin ||
       Boolean(serverSub) ||
+      hasFirestoreSub ||
       Boolean(userDoc?.isPremium && notExpired) ||
       userDoc?.paymentStatus === 'approved' ||
       (VALID_PLANS.has(activePlan) && notExpired);
@@ -137,6 +232,8 @@ export async function authenticateFirebaseUser(req: Request): Promise<VerifiedFi
       idToken: token,
       provider: 'firebase',
       emailVerified,
+      statusConta: (userDoc?.statusConta as VerifiedFirebaseUser['statusConta']) || 'ativo',
+      customAdminClaim,
     };
   } catch {
     return null;
@@ -158,7 +255,12 @@ export async function resolveAuthenticatedUser(req: Request): Promise<VerifiedFi
   const sessionPayload = verifySessionToken(rawToken);
   if (!sessionPayload) return null;
 
-  const isAdmin = sessionPayload.role === 'admin';
+  // A custom session cookie derived from Firebase Auth keeps admin only when email matches exclusive admin;
+  // unverified custom sessions never carry admin privileges.
+  const isAdmin =
+    sessionPayload.role === 'admin' &&
+    sessionPayload.email === getExclusiveAdminEmail() &&
+    (!getExclusiveAdminUid() || sessionPayload.uid === getExclusiveAdminUid());
   const serverSub = getVerifiedSubscription(sessionPayload.uid, sessionPayload.email);
 
   return {
@@ -169,7 +271,7 @@ export async function resolveAuthenticatedUser(req: Request): Promise<VerifiedFi
     idToken: '',
     provider: 'session',
     jti: sessionPayload.jti,
-    emailVerified: false,
+    emailVerified: isAdmin,
   };
 }
 
@@ -209,9 +311,17 @@ export const requireAdmin: RequestHandler = async (
     return next();
   }
 
-  // 2. Authenticated admin user (+ optional TOTP header when ADMIN_2FA_SECRET is set)
+  // 2. Exclusive verified admin user (+ optional TOTP header when ADMIN_2FA_SECRET is set)
   const user = await resolveAuthenticatedUser(req);
-  if (user && user.role === 'admin') {
+  if (
+    user &&
+    user.role === 'admin' &&
+    isVerifiedExclusiveAdmin({
+      uid: user.uid,
+      email: user.email,
+      emailVerified: user.emailVerified,
+    })
+  ) {
     const totpSecret = (process.env.ADMIN_2FA_SECRET || '').trim();
     if (totpSecret) {
       const totpHeader = req.headers['x-admin-totp'];
@@ -246,7 +356,7 @@ export const requireAdmin: RequestHandler = async (
     status: 403,
   });
   return res.status(403).json({
-    erro: 'Acesso restrito a administradores autorizados.',
+    erro: 'Acesso restrito exclusivamente ao administrador autorizado.',
     code: 'ADMIN_REQUIRED',
   });
 };

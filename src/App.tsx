@@ -4,9 +4,9 @@
  */
 
 import * as React from 'react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { auth, db } from './firebase';
-import { doc, getDoc, setDoc, getDocFromServer } from 'firebase/firestore';
+import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
+import { auth, db, syncUserProfileToFirestore } from './firebase';
+import { doc, getDocFromServer } from 'firebase/firestore';
 import { Vestibular } from './types';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
@@ -41,6 +41,7 @@ import DynamicOnboardingModal from './components/DynamicOnboardingModal';
 import PesquisaModal from './components/PesquisaModal';
 import CookieConsentBanner from './components/CookieConsentBanner';
 import PrivacyPolicyModal from './components/PrivacyPolicyModal';
+import AdminPanel from './components/AdminPanel';
 import { authFetch, setInMemoryAuthToken } from './utils/authFetch';
 
 const SimuladorSisuView = React.lazy(() => import('./features/sisu/SimuladorSisuView'));
@@ -70,6 +71,46 @@ export default function App() {
   const [selectedPlanForCheckout, setSelectedPlanForCheckout] = React.useState<'mensal' | 'trimestral' | 'semestral' | 'anual'>('semestral');
   const [vestbotPrompt, setVestbotPrompt] = React.useState<string | null>(null);
   const [planInactiveNotice, setPlanInactiveNotice] = React.useState(false);
+  const [isExclusiveAdmin, setIsExclusiveAdmin] = React.useState(false);
+  const [twoFactorConfigured, setTwoFactorConfigured] = React.useState(false);
+  const [blockedAccountNotice, setBlockedAccountNotice] = React.useState(false);
+  const [emailNoticeDismissed, setEmailNoticeDismissed] = React.useState(false);
+  const [resendingVerification, setResendingVerification] = React.useState(false);
+  const [verificationFeedback, setVerificationFeedback] = React.useState<string | null>(null);
+
+  // Monitoramento básico de erros no cliente (sanitizado, sem vazar dados sensíveis)
+  React.useEffect(() => {
+    let lastSentAt = 0;
+    const sendClientError = (message: string, source: string) => {
+      const now = Date.now();
+      if (now - lastSentAt < 4000) return;
+      lastSentAt = now;
+      fetch('/api/telemetry/client-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          message: String(message || 'Erro de execução').slice(0, 220),
+          source: String(source || 'window').slice(0, 80),
+        }),
+      }).catch(() => {});
+    };
+
+    const onWinError = (ev: ErrorEvent) => {
+      sendClientError(ev.message || 'Erro não tratado', ev.filename ? 'window.onerror' : 'runtime');
+    };
+    const onUnhandled = (ev: PromiseRejectionEvent) => {
+      const msg = ev.reason instanceof Error ? ev.reason.message : String(ev.reason || 'Promise rejeitada');
+      sendClientError(msg, 'unhandledrejection');
+    };
+
+    window.addEventListener('error', onWinError);
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => {
+      window.removeEventListener('error', onWinError);
+      window.removeEventListener('unhandledrejection', onUnhandled);
+    };
+  }, []);
 
   React.useEffect(() => {
     const handleAbrirPesquisa = () => setShowPesquisa(true);
@@ -122,22 +163,51 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       try {
         if (currentUser) {
-          const userRef = doc(db, 'users', currentUser.uid);
-          try {
-            const userSnap = await getDoc(userRef);
-            if (!userSnap.exists()) {
-              await setDoc(userRef, {
-                uid: currentUser.uid,
-                email: currentUser.email,
-                displayName: currentUser.displayName || 'Estudante',
-                role: 'user',
-                createdAt: new Date().toISOString()
-              });
-            }
-          } catch (error) {
-            console.warn("User doc sync note:", error);
+          setBlockedAccountNotice(false);
+          const syncResult = await syncUserProfileToFirestore(currentUser);
+          if (syncResult.statusConta === 'bloqueado') {
+            await signOut(auth).catch(() => {});
+            setInMemoryAuthToken(null);
+            setIsExclusiveAdmin(false);
+            setTwoFactorConfigured(false);
+            setUser(null);
+            setBlockedAccountNotice(true);
+            return;
           }
+
+          let adminAllowed = false;
+          let twoFaEnabled = false;
+          try {
+            const meRes = await authFetch('/api/auth/me');
+            if (meRes.status === 401) {
+              // Token revogado globalmente ou bloqueado no servidor
+              await signOut(auth).catch(() => {});
+              setInMemoryAuthToken(null);
+              setIsExclusiveAdmin(false);
+              setTwoFactorConfigured(false);
+              setUser(null);
+              return;
+            }
+            if (meRes.ok) {
+              const meData = await meRes.json();
+              if (meData?.statusConta === 'bloqueado') {
+                await signOut(auth).catch(() => {});
+                setInMemoryAuthToken(null);
+                setIsExclusiveAdmin(false);
+                setUser(null);
+                setBlockedAccountNotice(true);
+                return;
+              }
+              adminAllowed = Boolean(meData?.isExclusiveAdmin);
+              twoFaEnabled = Boolean(meData?.twoFactorConfigured);
+            }
+          } catch {
+            // Fallback offline: mantém painel admin desativado até validação do servidor
+          }
+
           setInMemoryAuthToken(null);
+          setIsExclusiveAdmin(adminAllowed);
+          setTwoFactorConfigured(twoFaEnabled);
           setUser(currentUser);
         } else {
           let cookieRestored = false;
@@ -145,13 +215,16 @@ export default function App() {
             const res = await fetch('/api/auth/me', { credentials: 'include' });
             if (res.ok) {
               const data = await res.json();
-              if (data?.uid) {
+              if (data?.uid && data?.statusConta !== 'bloqueado') {
                 setUser({
                   uid: data.uid,
                   email: data.email || '',
                   displayName: data.nome || 'Estudante',
-                  role: data.role || 'user',
+                  role: data.isExclusiveAdmin ? 'admin' : 'user',
+                  emailVerified: Boolean(data.emailVerified),
                 });
+                setIsExclusiveAdmin(Boolean(data.isExclusiveAdmin));
+                setTwoFactorConfigured(Boolean(data.twoFactorConfigured));
                 cookieRestored = true;
               }
             }
@@ -166,6 +239,8 @@ export default function App() {
               localStorage.removeItem('vestibularpro_active_plan');
               localStorage.removeItem('vestibularpro_auth_token');
             } catch {}
+            setIsExclusiveAdmin(false);
+            setTwoFactorConfigured(false);
             setUser(null);
           }
         }
@@ -227,6 +302,8 @@ export default function App() {
       sessionStorage.removeItem('auth_token');
     } catch (e) {}
     setUser(null);
+    setIsExclusiveAdmin(false);
+    setTwoFactorConfigured(false);
     setShowLogin(false);
     setActiveTab('home');
   };
@@ -418,6 +495,14 @@ export default function App() {
             }}
           />
         );
+      case 'admin':
+        return isExclusiveAdmin ? (
+          <AdminPanel currentUser={user} twoFactorConfigured={twoFactorConfigured} />
+        ) : (
+          <div className="p-8 text-center text-sm text-[var(--text-muted)]">
+            Acesso restrito exclusivamente ao administrador verificado.
+          </div>
+        );
       default:
         return <div>Página não encontrada</div>;
     }
@@ -428,6 +513,23 @@ export default function App() {
       {!isOnline && (
         <div className="fixed top-0 inset-x-0 bg-amber-500 text-white text-center py-2 z-[100] text-sm font-semibold shadow-md flex items-center justify-center gap-2">
           <span>📶 Você está offline — usando dados salvos no dispositivo</span>
+        </div>
+      )}
+      {blockedAccountNotice && !user && (
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-[110] p-4 rounded-2xl bg-rose-950/95 border border-rose-500/40 text-rose-100 shadow-2xl flex items-start justify-between gap-3 text-xs">
+          <div>
+            <p className="font-bold text-rose-200">Conta temporariamente suspensa ou bloqueada</p>
+            <p className="mt-1 text-rose-200/80">
+              Entre em contato com suporte@gabaritapro.com.br caso acredite que houve um engano.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBlockedAccountNotice(false)}
+            className="text-rose-300 hover:text-white font-bold px-2 py-1 cursor-pointer"
+          >
+            Fechar
+          </button>
         </div>
       )}
       {loading ? (
@@ -461,6 +563,10 @@ export default function App() {
               onBackToLanding={() => setShowLogin(false)}
               onLoginSuccess={(userObj, isNewUser) => {
                 setUser(userObj);
+                if (userObj?.isExclusiveAdmin) {
+                  setIsExclusiveAdmin(true);
+                  setTwoFactorConfigured(Boolean(userObj?.twoFactorConfigured));
+                }
                 if (isNewUser || selectedPlanForCheckout) {
                   setActiveTab('planos');
                 } else {
@@ -476,6 +582,78 @@ export default function App() {
             activeTab={activeTab}
             setActiveTab={setActiveTab}
             user={user}
+            isExclusiveAdmin={isExclusiveAdmin}
+            topBanner={
+              auth.currentUser && !auth.currentUser.emailVerified && !emailNoticeDismissed ? (
+                <div className="mb-6 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="text-[var(--text-main)]">
+                    <span className="font-bold">Confirme seu e-mail para proteger sua conta.</span>{' '}
+                    <span className="text-[var(--text-muted)]">
+                      {verificationFeedback || `Enviamos um link de verificação para ${auth.currentUser.email}.`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={resendingVerification}
+                      onClick={async () => {
+                        if (!auth.currentUser) return;
+                        setResendingVerification(true);
+                        try {
+                          await sendEmailVerification(auth.currentUser);
+                          setVerificationFeedback('Novo e-mail de verificação enviado! Verifique sua caixa de entrada e spam.');
+                        } catch {
+                          setVerificationFeedback('Aguarde alguns instantes antes de solicitar um novo reenvio.');
+                        } finally {
+                          setResendingVerification(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold hover:bg-amber-400 cursor-pointer disabled:opacity-60"
+                    >
+                      {resendingVerification ? 'Enviando...' : 'Reenviar verificação'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!auth.currentUser) return;
+                        await auth.currentUser.reload();
+                        if (auth.currentUser.emailVerified) {
+                          const freshToken = await auth.currentUser.getIdToken(true);
+                          await fetch('/api/auth/session', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${freshToken}`,
+                            },
+                            credentials: 'include',
+                            body: JSON.stringify({ lembrar: true }),
+                          }).then(async (r) => {
+                            if (r.ok) {
+                              const d = await r.json();
+                              setIsExclusiveAdmin(Boolean(d?.user?.isExclusiveAdmin));
+                            }
+                          }).catch(() => {});
+                          await syncUserProfileToFirestore(auth.currentUser);
+                          setEmailNoticeDismissed(true);
+                        } else {
+                          setVerificationFeedback('Seu e-mail ainda consta como não verificado.');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-light)] text-[var(--text-main)] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      Já verifiquei
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmailNoticeDismissed(true)}
+                      className="px-2 py-1.5 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                    >
+                      Dispensar
+                    </button>
+                  </div>
+                </div>
+              ) : null
+            }
             onLogout={handleLogout}
             onOpenPrivacy={() => setShowPrivacy(true)}
           >

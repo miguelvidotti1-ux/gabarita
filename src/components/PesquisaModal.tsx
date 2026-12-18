@@ -91,27 +91,31 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
   const [enviando, setEnviando] = useState<boolean>(false);
   const [sucesso, setSucesso] = useState<boolean>(false);
   const [turnstileToken, setTurnstileToken] = useState<string>('');
+  const [activeGroupId, setActiveGroupId] = useState<string>('identificacao');
 
-  // Carregar e-mail salvo no localStorage ao abrir
+  // Derivação em tempo real de preenchimento dos grupos lógicos
+  const isEmailValid = Boolean(respostas.email && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(respostas.email).trim()));
+  const isNomeValid = Boolean(respostas.nome && String(respostas.nome).trim().length >= 2);
+  const isWhatsappValid = Boolean(respostas.whatsapp && String(respostas.whatsapp).trim().length >= 8);
+  const grupo1Completo = isNomeValid && isEmailValid && isWhatsappValid;
+
+  const isProvaValid = Boolean(respostas.prova);
+  const isMomentoValid = Boolean(respostas.momento);
+  const grupo2Completo = isProvaValid && isMomentoValid;
+
+  const isDificuldadesValid = Boolean(Array.isArray(respostas.dificuldades) && respostas.dificuldades.length > 0);
+  const grupo3Completo = isDificuldadesValid;
+
+  const isInvestiuValid = Boolean(respostas.investiu);
+  const isInvestimentoValid = Boolean(respostas.investimento);
+  const grupo4Completo = isInvestiuValid && isInvestimentoValid;
+
   useEffect(() => {
-    if (!isOpen) return;
-
-    const emailSalvo = localStorage.getItem('gabarita_email');
-    if (emailSalvo) {
-      setRespostas(prev => ({
-        ...prev,
-        email: emailSalvo
-      }));
-    }
-
-    // Preenche campo se existir no DOM
-    setTimeout(() => {
-      const campo = document.getElementById('pq-email') as HTMLInputElement | null;
-      if (campo && emailSalvo && !campo.value) {
-        campo.value = emailSalvo;
-      }
-    }, 100);
-  }, [isOpen]);
+    if (!grupo1Completo) setActiveGroupId('identificacao');
+    else if (!grupo2Completo) setActiveGroupId('foco');
+    else if (!grupo3Completo) setActiveGroupId('desafios');
+    else setActiveGroupId('plano');
+  }, [grupo1Completo, grupo2Completo, grupo3Completo, grupo4Completo]);
 
   if (!isOpen) return null;
 
@@ -137,6 +141,24 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
       return { ...prev, [id]: atuais };
     });
     if (erro) setErro(null);
+  };
+
+
+
+  const gruposDiagnostic = [
+    { id: 'identificacao', label: 'Identificação', shortLabel: '1. Perfil', firstFieldId: 'pq-nome', completo: grupo1Completo },
+    { id: 'foco', label: 'Foco & Alvo', shortLabel: '2. Alvo', firstFieldId: 'pq-prova', completo: grupo2Completo },
+    { id: 'desafios', label: 'Desafios', shortLabel: '3. Foco', firstFieldId: 'pq-dificuldades', completo: grupo3Completo },
+    { id: 'plano', label: 'Planejamento', shortLabel: '4. Plano', firstFieldId: 'pq-investiu', completo: grupo4Completo },
+  ];
+
+  const handlePillClick = (groupId: string, firstFieldId: string) => {
+    setActiveGroupId(groupId);
+    const target = document.getElementById(firstFieldId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.focus?.();
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -249,9 +271,43 @@ export const PesquisaModal: React.FC<PesquisaModalProps> = ({
           </div>
         </div>
 
-        <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
+        <p className="text-[11px] text-slate-500 mb-3 leading-relaxed">
           Preenchimento obrigatório para novos vestibulandos. Se você já assina ou possui login, clique em <strong className="text-blue-400">"Já tenho uma conta"</strong> acima.
         </p>
+
+        {/* Barra de Pílulas de Progresso Compacto por Grupos */}
+        <div className="mb-4 p-1.5 rounded-xl bg-[#0D111A] border border-[#1E2534] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {gruposDiagnostic.map((g) => {
+            const isAtivo = activeGroupId === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => handlePillClick(g.id, g.firstFieldId)}
+                className={`group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                  g.completo
+                    ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-900/40'
+                    : isAtivo
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-900/40 border border-blue-400/40'
+                    : 'bg-[#151A24] text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+                title={`Ir para etapa ${g.label}`}
+              >
+                {g.completo ? (
+                  <CheckCircle2 size={13} className="text-emerald-400 shrink-0 animate-in zoom-in-75 duration-200" />
+                ) : isAtivo ? (
+                  <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0 animate-pulse" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-600 shrink-0" />
+                )}
+                <span className="text-[11px] sm:text-xs">{g.label}</span>
+                {g.completo && (
+                  <span className="text-[9px] font-bold text-emerald-400/90 ml-0.5">✓</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Alerta de Erro */}
         {erro && (

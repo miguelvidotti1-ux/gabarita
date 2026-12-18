@@ -4,6 +4,7 @@ import Lenis from 'lenis';
 import { SpotlightCursor } from './SpotlightCursor';
 import heroStudentPhoto from '../assets/images/estudante_foco_editorial_1797395542853.jpg';
 import '../styles/landingEditorial.css';
+import { motion } from 'motion/react';
 import { 
   ShieldCheck, 
   Sparkles, 
@@ -806,58 +807,94 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
         ========================================================================= */}
         <div className="mt-14 max-w-5xl mx-auto bg-[#10141D] border border-[#1E2534] rounded-2xl shadow-2xl p-4 sm:p-7 text-left">
           {/* Tab Switcher with View Transitions & Tactile Press */}
-          <div className="flex items-center gap-1.5 sm:gap-2 pb-4 border-b border-[#1E2534] overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 sm:gap-2 pb-4 border-b border-[#1E2534] overflow-x-auto no-scrollbar relative">
             <button
               type="button"
               onClick={() => handlePreviewTabChange('redacao')}
-              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              className={`editorial-pressable relative px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'redacao'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
-                  : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
+                  ? 'text-white'
+                  : 'text-slate-400 hover:text-white bg-[#151A24] hover:bg-[#1A2130]'
               }`}
             >
-              <FileText size={14} />
-              <span>CorrigeBot Redação</span>
-              <span className="px-1.5 py-0.5 rounded text-[9px] bg-blue-950 text-blue-200 border border-blue-400/30">NOTA 1000</span>
+              {activePreviewTab === 'redacao' && (
+                <motion.div
+                  layoutId="activeDemoTabIndicator"
+                  className="absolute inset-0 bg-blue-600 rounded-xl shadow-md shadow-blue-900/40 z-0"
+                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <FileText size={14} />
+                <span>CorrigeBot Redação</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] bg-blue-950 text-blue-200 border border-blue-400/30">NOTA 1000</span>
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => handlePreviewTabChange('chat')}
-              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              className={`editorial-pressable relative px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'chat'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
-                  : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
+                  ? 'text-white'
+                  : 'text-slate-400 hover:text-white bg-[#151A24] hover:bg-[#1A2130]'
               }`}
             >
-              <BrainCircuit size={14} />
-              <span>VestBot IA 24h</span>
+              {activePreviewTab === 'chat' && (
+                <motion.div
+                  layoutId="activeDemoTabIndicator"
+                  className="absolute inset-0 bg-blue-600 rounded-xl shadow-md shadow-blue-900/40 z-0"
+                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <BrainCircuit size={14} />
+                <span>VestBot IA 24h</span>
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => handlePreviewTabChange('tri')}
-              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              className={`editorial-pressable relative px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'tri'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
-                  : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
+                  ? 'text-white'
+                  : 'text-slate-400 hover:text-white bg-[#151A24] hover:bg-[#1A2130]'
               }`}
             >
-              <Target size={14} />
-              <span>Diagnóstico TRI</span>
+              {activePreviewTab === 'tri' && (
+                <motion.div
+                  layoutId="activeDemoTabIndicator"
+                  className="absolute inset-0 bg-blue-600 rounded-xl shadow-md shadow-blue-900/40 z-0"
+                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Target size={14} />
+                <span>Diagnóstico TRI</span>
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => handlePreviewTabChange('spotify')}
-              className={`editorial-pressable px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+              className={`editorial-pressable relative px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
                 activePreviewTab === 'spotify'
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
-                  : 'bg-[#151A24] text-slate-400 hover:text-white hover:bg-[#1A2130]'
+                  ? 'text-white'
+                  : 'text-slate-400 hover:text-white bg-[#151A24] hover:bg-[#1A2130]'
               }`}
             >
-              <Headphones size={14} />
-              <span>Spotify & Letras</span>
+              {activePreviewTab === 'spotify' && (
+                <motion.div
+                  layoutId="activeDemoTabIndicator"
+                  className="absolute inset-0 bg-emerald-600 rounded-xl shadow-md shadow-emerald-900/40 z-0"
+                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2">
+                <Headphones size={14} />
+                <span>Spotify & Letras</span>
+              </span>
             </button>
           </div>
 
@@ -1829,17 +1866,25 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                   className="w-full p-4.5 sm:p-5 text-left flex items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.02]"
                 >
                   <span className="text-xs sm:text-sm font-bold text-white">{faq.q}</span>
-                  <ChevronDown 
-                    size={16} 
-                    className={`text-slate-400 transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180 text-blue-400' : ''}`} 
-                  />
+                  <motion.div
+                    animate={{ rotate: isOpen ? 180 : 0 }}
+                    transition={{ duration: 0.25, ease: 'easeInOut' }}
+                    className="shrink-0 text-slate-400"
+                  >
+                    <ChevronDown size={16} className={isOpen ? 'text-blue-400' : ''} />
+                  </motion.div>
                 </button>
 
-                {isOpen && (
+                <motion.div
+                  initial={false}
+                  animate={{ height: isOpen ? 'auto' : 0, opacity: isOpen ? 1 : 0 }}
+                  transition={{ duration: 0.3, ease: [0.04, 0.62, 0.23, 0.98] }}
+                  style={{ overflow: 'hidden' }}
+                >
                   <div className="px-4.5 sm:px-5 pb-5 text-xs text-slate-400 leading-relaxed border-t border-[#1E2534]/60 pt-3">
                     {faq.a}
                   </div>
-                )}
+                </motion.div>
               </div>
             );
           })}

@@ -110,13 +110,18 @@ export function revokeAllUserSessions(uid: string, email?: string): void {
   saveRevocations(store);
 }
 
+export function isUserTokenRevoked(uid: string, email: string | undefined, issuedAtMs: number): boolean {
+  const store = loadRevocations();
+  const uidCutoff = uid ? store.userRevokedBefore[uid] || 0 : 0;
+  const emailCutoff = email ? store.userRevokedBefore[email.toLowerCase()] || 0 : 0;
+  const cutoff = Math.max(uidCutoff, emailCutoff);
+  return cutoff > 0 && issuedAtMs <= cutoff;
+}
+
 export function isTokenRevoked(payload: SessionTokenPayload): boolean {
   const store = loadRevocations();
   if (store.revokedJtis[payload.jti]) return true;
-  const uidCutoff = store.userRevokedBefore[payload.uid] || 0;
-  const emailCutoff = store.userRevokedBefore[payload.email] || 0;
-  const cutoff = Math.max(uidCutoff, emailCutoff);
-  return cutoff > 0 && payload.iat <= cutoff;
+  return isUserTokenRevoked(payload.uid, payload.email, payload.iat);
 }
 
 export function verifySessionToken(rawOrBearer?: string | null): SessionTokenPayload | null {

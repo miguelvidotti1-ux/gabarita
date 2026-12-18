@@ -1,16 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  signInWithPopup, 
-  GoogleAuthProvider, 
+import {
+  signInWithPopup,
+  GoogleAuthProvider,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  signOut,
 } from 'firebase/auth';
-import { auth, db } from '../firebase';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { auth, syncUserProfileToFirestore } from '../firebase';
 import { TurnstileWidget } from './TurnstileWidget';
 import { authFetch, getClientAuthToken, setInMemoryAuthToken } from '../utils/authFetch';
 import { 
@@ -82,6 +85,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regMinor, setRegMinor] = useState(false);
+  const [regGuardianConsent, setRegGuardianConsent] = useState(false);
+  const [regLgpdAccepted, setRegLgpdAccepted] = useState(false);
   const [regError, setRegError] = useState('');
   const [verificationNotice, setVerificationNotice] = useState('');
 
@@ -126,65 +132,63 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
     return regex.test(val);
   };
 
-  const handleCreateUserDocument = async (uid: string, userEmail: string, displayName?: string) => {
-    try {
-      const userRef = doc(db, 'users', uid);
-      const userDoc = await getDoc(userRef);
-      if (!userDoc.exists()) {
-        await setDoc(userRef, {
-          uid,
-          email: userEmail,
-          displayName: displayName || userEmail.split('@')[0],
-          role: 'user',
-          createdAt: new Date().toISOString(),
-          dailyGoalMinutes: 60,
-          vestibulares: ['ENEM'],
-          focusAreas: ['Matemática', 'Redação']
-        });
-      }
-    } catch (e) {
-      console.warn('Firestore write warning:', e);
+  const syncServerSessionFromFirebase = async (lembrar: boolean) => {
+    const resp = await authFetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lembrar }),
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data?.error || 'Não foi possível validar a sessão segura.');
     }
+    return resp.json().catch(() => ({}));
   };
 
-  // Social login (somente provedores reais verificados)
-  const loginSocial = async (providerName: 'apple' | 'google' | 'microsoft') => {
-    if (providerName !== 'google') {
-      showToast('error', `Login com ${providerName === 'apple' ? 'Apple' : 'Microsoft'} em configuração. Use Google ou e-mail e senha.`);
-      return;
-    }
-
+  // Social login via Google (Firebase Authentication)
+  const loginSocialGoogle = async () => {
     setLoading(true);
     try {
+      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       const result = await signInWithPopup(auth, provider);
       if (!result.user?.uid || !result.user?.email) {
         throw new Error('Conta Google não retornou identificador válido.');
       }
+
+      const profileSync = await syncUserProfileToFirestore(result.user);
+      if (profileSync.statusConta === 'bloqueado') {
+        await signOut(auth).catch(() => {});
+        showToast('error', 'Esta conta encontra-se suspensa. Entre em contato com o suporte.');
+        return;
+      }
+
       setInMemoryAuthToken(null);
+      await syncServerSessionFromFirebase(rememberMe);
+
       const userObj = {
         uid: result.user.uid,
         email: result.user.email,
         displayName: result.user.displayName || result.user.email.split('@')[0],
+        emailVerified: result.user.emailVerified,
       };
-      await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
-      showToast('success', 'Login realizado com sucesso!');
+      showToast('success', 'Login com Google realizado com sucesso!');
       setTimeout(() => {
         if (onLoginSuccess) onLoginSuccess(userObj);
-      }, 350);
+      }, 300);
     } catch (popupErr: any) {
       const msg =
         popupErr?.code === 'auth/popup-closed-by-user'
           ? 'Login cancelado antes da conclusão.'
-          : 'Não foi possível concluir o login com o Google. Tente novamente ou entre com e-mail e senha.';
+          : popupErr?.message || 'Não foi possível concluir o login com o Google.';
       showToast('error', msg);
     } finally {
       setLoading(false);
     }
   };
 
-  // Submit Login (Firebase Auth ou credencial scrypt verificada no servidor)
+  // Submit Login (Firebase Auth centralizado + ponte somente leitura para contas JSON pré-existentes)
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setEmailError('');
@@ -212,20 +216,56 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
 
     setLoading(true);
     try {
-      let userObj: any = null;
-      let isFirebaseLogin = false;
+      // Proteção anti-robô e bloqueio progressivo contra tentativas excessivas
+      const guardResp = await fetch('/api/auth/login-guard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: cleanEmail, turnstileToken }),
+      });
+      if (!guardResp.ok) {
+        const guardData = await guardResp.json().catch(() => ({}));
+        setTurnstileReset((n) => n + 1);
+        showToast('error', guardData?.error || 'Muitas tentativas. Aguarde alguns instantes.');
+        setLoading(false);
+        return;
+      }
 
+      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+
+      let userObj: any = null;
       try {
         const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const profileSync = await syncUserProfileToFirestore(res.user);
+        if (profileSync.statusConta === 'bloqueado') {
+          await signOut(auth).catch(() => {});
+          showToast('error', 'Sua conta foi bloqueada pelo administrador.');
+          setLoading(false);
+          return;
+        }
         setInMemoryAuthToken(null);
-        isFirebaseLogin = true;
+        await syncServerSessionFromFirebase(rememberMe);
         userObj = {
           uid: res.user.uid,
           email: res.user.email || cleanEmail,
           displayName: res.user.displayName || cleanEmail.split('@')[0],
+          emailVerified: res.user.emailVerified,
         };
-      } catch {
-        // Fallback seguro: valida senha scrypt no backend (POST /api/auth/login)
+      } catch (fbErr: any) {
+        const code = String(fbErr?.code || '');
+        if (code === 'auth/user-disabled') {
+          showToast('error', 'Esta conta foi desativada. Entre em contato com o suporte.');
+          setLoading(false);
+          return;
+        }
+        if (code === 'auth/too-many-requests') {
+          setTurnstileReset((n) => n + 1);
+          showToast('error', 'Muitas tentativas seguidas. Aguarde alguns minutos ou redefina sua senha.');
+          setLoading(false);
+          return;
+        }
+
+        // Ponte somente leitura exclusiva para contas legadas em usuarios_credenciais.json
         const resp = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -239,6 +279,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || !data?.success || !data?.user) {
+          await fetch('/api/auth/login-failure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ email: cleanEmail }),
+          }).catch(() => {});
           setTurnstileReset((n) => n + 1);
           showToast('error', data?.error || 'E-mail ou senha incorretos.');
           setLoading(false);
@@ -246,10 +292,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
         }
         setInMemoryAuthToken(data.token || null);
         userObj = data.user;
-      }
-
-      if (isFirebaseLogin) {
-        await handleCreateUserDocument(userObj.uid, userObj.email, userObj.displayName);
       }
 
       if (rememberMe) {
@@ -261,15 +303,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       showToast('success', 'Login realizado! Entrando na plataforma...');
       setTimeout(() => {
         if (onLoginSuccess) onLoginSuccess(userObj);
-      }, 350);
-    } catch {
+      }, 300);
+    } catch (err: any) {
+      await signOut(auth).catch(() => {});
       setTurnstileReset((n) => n + 1);
-      showToast('error', 'E-mail ou senha incorretos. Tente novamente.');
+      showToast('error', err?.message || 'E-mail ou senha incorretos. Tente novamente.');
       setLoading(false);
     }
   };
 
-  // Cadastro seguro com força de senha + confirmação de e-mail
+  // Cadastro centralizado no Firebase Authentication com verificação de e-mail e consentimento LGPD
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError('');
@@ -294,58 +337,70 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       setRegError('As senhas não coincidem.');
       return;
     }
+    if (!regLgpdAccepted) {
+      setRegError('Confirme a leitura e concordância com a Política de Privacidade (LGPD).');
+      return;
+    }
+    if (regMinor && !regGuardianConsent) {
+      setRegError('Para menores de 18 anos, é necessário confirmar a ciência e autorização do responsável legal.');
+      return;
+    }
 
     setLoading(true);
     try {
-      // Registrar credencial segura no servidor (scrypt + rate limit + Turnstile)
-      const serverResp = await fetch('/api/auth/register', {
+      const precheckResp = await fetch('/api/auth/precheck', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({
-          nome: cleanName,
-          email: cleanEmail,
-          senha: regPassword,
-          lembrar: true,
-          turnstileToken,
-        }),
+        body: JSON.stringify({ email: cleanEmail, turnstileToken }),
       });
-      const serverData = await serverResp.json().catch(() => ({}));
-
-      if (!serverResp.ok || !serverData?.success) {
+      const precheckData = await precheckResp.json().catch(() => ({}));
+      if (!precheckResp.ok || !precheckData?.ok) {
         setTurnstileReset((n) => n + 1);
-        setRegError(serverData?.error || 'Não foi possível concluir o cadastro com estes dados.');
+        setRegError(precheckData?.error || 'Não foi possível concluir o cadastro com estes dados.');
         setLoading(false);
         return;
       }
 
-      let finalUser = serverData.user;
-      setInMemoryAuthToken(serverData.token || null);
+      await setPersistence(auth, browserLocalPersistence);
+      const fbCred = await createUserWithEmailAndPassword(auth, cleanEmail, regPassword);
+      await updateProfile(fbCred.user, { displayName: cleanName }).catch(() => {});
+      await sendEmailVerification(fbCred.user).catch(() => {});
 
-      // Tentar também criar usuário no Firebase Auth e enviar verificação de e-mail
-      try {
-        const fbCred = await createUserWithEmailAndPassword(auth, cleanEmail, regPassword);
-        await updateProfile(fbCred.user, { displayName: cleanName });
-        await sendEmailVerification(fbCred.user);
-        setInMemoryAuthToken(null);
-        finalUser = {
-          uid: fbCred.user.uid,
-          email: fbCred.user.email || cleanEmail,
-          displayName: cleanName,
-        };
-        await handleCreateUserDocument(finalUser.uid, finalUser.email, cleanName);
-        setVerificationNotice('Enviamos um link de confirmação para o seu e-mail. Confirme sua caixa de entrada.');
-      } catch {
-        // Caso provedor Email/Password do Firebase não esteja habilitado, sessão do servidor já está ativa
-      }
+      await syncUserProfileToFirestore(fbCred.user, {
+        nome: cleanName,
+        faixaEtaria: regMinor ? 'menor_18' : 'maior_18',
+        consentimentoResponsavel: regMinor ? regGuardianConsent : true,
+        lgpdConsentimentoEm: new Date().toISOString(),
+      });
 
+      setInMemoryAuthToken(null);
+      await syncServerSessionFromFirebase(true);
+
+      const finalUser = {
+        uid: fbCred.user.uid,
+        email: fbCred.user.email || cleanEmail,
+        displayName: cleanName,
+        emailVerified: fbCred.user.emailVerified,
+      };
+      setVerificationNotice('Enviamos um link de confirmação para o seu e-mail. Confirme sua caixa de entrada.');
       showToast('success', 'Conta criada com sucesso! Verifique seu e-mail.');
       setTimeout(() => {
         if (onLoginSuccess) onLoginSuccess(finalUser, true);
-      }, 600);
-    } catch {
+      }, 500);
+    } catch (err: any) {
       setTurnstileReset((n) => n + 1);
-      setRegError('Erro ao criar conta. Tente novamente.');
+      const code = String(err?.code || '');
+      if (code === 'auth/email-already-in-use') {
+        // Mensagem uniforme para evitar enumeração de contas
+        setRegError('Não foi possível concluir o cadastro com estes dados. Caso já possua conta, tente entrar ou recuperar sua senha.');
+      } else if (code === 'auth/weak-password') {
+        setRegError('Escolha uma senha mais forte com letras e números.');
+      } else if (code === 'auth/too-many-requests') {
+        setRegError('Muitas tentativas em sequência. Aguarde alguns instantes.');
+      } else {
+        setRegError('Não foi possível criar a conta no momento. Tente novamente.');
+      }
       setLoading(false);
     }
   };
@@ -537,29 +592,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                   </p>
                 </div>
 
-                {/* BOTÕES SOCIAIS */}
-                <div className="grid grid-cols-3 gap-2.5 mb-6">
+                {/* LOGIN COM GOOGLE (FIREBASE AUTH) */}
+                <div className="mb-6">
                   <button 
                     type="button" 
-                    className="p-3 bg-[#131722] border border-white/10 hover:border-slate-400 hover:bg-[#1A1F2C] rounded-xl text-slate-200 hover:text-white cursor-pointer flex items-center justify-center gap-2 transition-all disabled:opacity-50 group shadow-sm" 
-                    aria-label="Entrar com Apple" 
-                    onClick={() => loginSocial('apple')}
+                    className="w-full py-3 px-4 bg-[#131722] border border-white/10 hover:border-slate-400 hover:bg-[#1A1F2C] rounded-xl text-slate-100 hover:text-white cursor-pointer flex items-center justify-center gap-2.5 transition-all disabled:opacity-50 group shadow-sm" 
+                    aria-label="Continuar com Google" 
+                    onClick={loginSocialGoogle}
                     disabled={loading}
-                    title="Entrar com Apple"
-                  >
-                    <svg className="w-4 h-4 group-hover:scale-110 transition-transform" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.08zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-                    </svg>
-                    <span className="text-xs font-semibold hidden sm:inline">Apple</span>
-                  </button>
-
-                  <button 
-                    type="button" 
-                    className="p-3 bg-[#131722] border border-white/10 hover:border-slate-400 hover:bg-[#1A1F2C] rounded-xl text-slate-200 hover:text-white cursor-pointer flex items-center justify-center gap-2 transition-all disabled:opacity-50 group shadow-sm" 
-                    aria-label="Entrar com Google" 
-                    onClick={() => loginSocial('google')}
-                    disabled={loading}
-                    title="Entrar com Google"
                   >
                     <svg className="w-4 h-4 group-hover:scale-110 transition-transform" viewBox="0 0 24 24">
                       <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/>
@@ -567,24 +607,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                       <path fill="#FBBC05" d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.06H2.18A10.96 10.96 0 0 0 1 12c0 1.77.43 3.45 1.18 4.94l3.66-2.84z"/>
                       <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
                     </svg>
-                    <span className="text-xs font-semibold hidden sm:inline">Google</span>
-                  </button>
-
-                  <button 
-                    type="button" 
-                    className="p-3 bg-[#131722] border border-white/10 hover:border-slate-400 hover:bg-[#1A1F2C] rounded-xl text-slate-200 hover:text-white cursor-pointer flex items-center justify-center gap-2 transition-all disabled:opacity-50 group shadow-sm" 
-                    aria-label="Entrar com Microsoft" 
-                    onClick={() => loginSocial('microsoft')}
-                    disabled={loading}
-                    title="Entrar com Microsoft"
-                  >
-                    <svg className="w-4 h-4 group-hover:scale-110 transition-transform" viewBox="0 0 24 24">
-                      <path fill="#F25022" d="M1 1h10.5v10.5H1z"/>
-                      <path fill="#7FBA00" d="M12.5 1H23v10.5H12.5z"/>
-                      <path fill="#00A4EF" d="M1 12.5h10.5V23H1z"/>
-                      <path fill="#FFB900" d="M12.5 12.5H23V23H12.5z"/>
-                    </svg>
-                    <span className="text-xs font-semibold hidden sm:inline">Microsoft</span>
+                    <span className="text-xs sm:text-sm font-semibold">Continuar com Google</span>
                   </button>
                 </div>
 
@@ -830,6 +853,48 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                       required
                       className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
                     />
+                  </div>
+
+                  <div className="space-y-2.5 pt-1">
+                    <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={regLgpdAccepted}
+                        onChange={(e) => setRegLgpdAccepted(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 rounded border-white/15 bg-[#111520] accent-blue-600 cursor-pointer shrink-0"
+                      />
+                      <span>
+                        Li e concordo com o tratamento dos meus dados pessoais para fins educacionais nos termos da{' '}
+                        <strong className="text-blue-300">LGPD</strong>.
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2 text-xs text-slate-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={regMinor}
+                        onChange={(e) => {
+                          setRegMinor(e.target.checked);
+                          if (!e.target.checked) setRegGuardianConsent(false);
+                        }}
+                        className="mt-0.5 w-4 h-4 rounded border-white/15 bg-[#111520] accent-blue-600 cursor-pointer shrink-0"
+                      />
+                      <span>Sou menor de 18 anos</span>
+                    </label>
+
+                    {regMinor && (
+                      <label className="flex items-start gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={regGuardianConsent}
+                          onChange={(e) => setRegGuardianConsent(e.target.checked)}
+                          className="mt-0.5 w-4 h-4 rounded border-white/15 bg-[#111520] accent-amber-500 cursor-pointer shrink-0"
+                        />
+                        <span>
+                          Confirmo que possuo ciência e consentimento do meu responsável legal para criar esta conta (Art. 14 da LGPD).
+                        </span>
+                      </label>
+                    )}
                   </div>
 
                   {regError && (

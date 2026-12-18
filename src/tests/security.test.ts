@@ -1,5 +1,6 @@
 import { createHmac } from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import type { Request, Response } from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import {
   hashPassword,
   isAdminKeyValid,
   isOriginAllowed,
+  isUserTokenRevoked,
   isValidTurnstileKey,
   revokeAllUserSessions,
   revokeTokenJti,
@@ -31,8 +33,9 @@ import {
   isPaymentAlreadyActivated,
   recordActivatedSubscription,
 } from "../../server/subscriptionStore";
-import { resolveAuthenticatedUser } from "../../server/authMiddleware";
+import { isVerifiedExclusiveAdmin, resolveAuthenticatedUser } from "../../server/authMiddleware";
 import { resolveSpotifySessionCookieOnly } from "../../server/spotifyRoutes";
+import { simulateLegacyMigration } from "../../server/migrationSimulator";
 import { evaluatePremiumFromDoc } from "../features/sisu/sisuService";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -333,18 +336,19 @@ describe("Security Controls Verification", () => {
     } as any);
     expect(resolveSpotifySessionCookieOnly(cookieReq)).toBe("22222222-2222-4222-8222-222222222222");
 
-    const vipRaw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "vip_keys.json"), "utf-8"));
+    const vipPath = path.join(DATA_DIR, "vip_keys.json");
+    const vipRaw = fs.existsSync(vipPath) ? JSON.parse(fs.readFileSync(vipPath, "utf-8")) : [];
     expect(Array.isArray(vipRaw)).toBe(true);
     expect(vipRaw).toHaveLength(0);
   });
 
   it("rejects malformed Turnstile keys so invalid env values never leak or break login", () => {
-    expect(isValidTurnstileKey("M25032010@")).toBe(false);
+    expect(isValidTurnstileKey("not-a-turnstile-token")).toBe(false);
     expect(isValidTurnstileKey("0x4AAAAAAAbCdEfGhIjKlMnOpQr")).toBe(true);
 
     const prevSite = process.env.VITE_TURNSTILE_SITE_KEY;
     const prevSecret = process.env.TURNSTILE_SECRET_KEY;
-    process.env.VITE_TURNSTILE_SITE_KEY = "M25032010@";
+    process.env.VITE_TURNSTILE_SITE_KEY = "not-a-turnstile-token";
     process.env.TURNSTILE_SECRET_KEY = "not-a-turnstile-secret";
     try {
       expect(getTurnstileConfig()).toEqual({ enabled: false, siteKey: "" });
@@ -353,6 +357,169 @@ describe("Security Controls Verification", () => {
       else process.env.VITE_TURNSTILE_SITE_KEY = prevSite;
       if (prevSecret === undefined) delete process.env.TURNSTILE_SECRET_KEY;
       else process.env.TURNSTILE_SECRET_KEY = prevSecret;
+    }
+  });
+
+  it("enforces exclusive verified admin email and optional ADMIN_UID pin", () => {
+    const prevEmail = process.env.ADMIN_EMAIL;
+    const prevUid = process.env.ADMIN_UID;
+    process.env.ADMIN_EMAIL = "miguelvidotti1@gmail.com";
+    delete process.env.ADMIN_UID;
+
+    try {
+      expect(
+        isVerifiedExclusiveAdmin({
+          uid: "uid_admin_real",
+          email: "miguelvidotti1@gmail.com",
+          emailVerified: true,
+        })
+      ).toBe(true);
+
+      // Must reject unverified e-mail
+      expect(
+        isVerifiedExclusiveAdmin({
+          uid: "uid_admin_real",
+          email: "miguelvidotti1@gmail.com",
+          emailVerified: false,
+        })
+      ).toBe(false);
+
+      // Must reject any other account even if verified
+      expect(
+        isVerifiedExclusiveAdmin({
+          uid: "uid_other",
+          email: "other@example.com",
+          emailVerified: true,
+        })
+      ).toBe(false);
+
+      // Must enforce ADMIN_UID when configured
+      process.env.ADMIN_UID = "uid_admin_real";
+      expect(
+        isVerifiedExclusiveAdmin({
+          uid: "uid_admin_real",
+          email: "miguelvidotti1@gmail.com",
+          emailVerified: true,
+        })
+      ).toBe(true);
+      expect(
+        isVerifiedExclusiveAdmin({
+          uid: "uid_mismatch",
+          email: "miguelvidotti1@gmail.com",
+          emailVerified: true,
+        })
+      ).toBe(false);
+    } finally {
+      if (prevEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = prevEmail;
+      if (prevUid === undefined) delete process.env.ADMIN_UID;
+      else process.env.ADMIN_UID = prevUid;
+    }
+  });
+
+  it("invalidates tokens issued before revocation cutoff and allows newer tokens", () => {
+    const uid = "uid_revoke_cutoff_test";
+    const email = "cutoff-test@example.com";
+    const issuedBefore = Date.now() - 5000;
+    const issuedAtRevoke = Date.now() - 100;
+    revokeAllUserSessions(uid, email);
+    const issuedFuture = Date.now() + 60_000;
+
+    expect(isUserTokenRevoked(uid, email, issuedBefore)).toBe(true);
+    expect(isUserTokenRevoked(uid, email, issuedAtRevoke)).toBe(true);
+    expect(isUserTokenRevoked(uid, email, issuedFuture)).toBe(false);
+  });
+
+  it("simulates legacy migration non-destructively with conflict detection and redacted backup", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gabarita-mig-sim-"));
+    try {
+      const credsFixture = {
+        "aluno1@example.com": {
+          uid: "FirebaseValidUid1234567890",
+          nome: "Aluno Um",
+          role: "admin", // spoofed role in legacy file must downgrade
+          salt: "fixture_salt_1",
+          hash: "fixture_hash_1",
+          criado_em: "2026-01-01T10:00:00.000Z",
+        },
+        "aluno2@example.com": {
+          uid: "FirebaseValidUid1234567890", // duplicate UID conflict
+          nome: "Aluno Dois",
+          role: "user",
+          salt: "fixture_salt_2",
+          hash: "fixture_hash_2",
+        },
+        "miguelvidotti1@gmail.com": {
+          uid: "user_local_admin_clash",
+          nome: "Colisao Admin",
+          role: "admin",
+          salt: "fixture_salt_3",
+          hash: "fixture_hash_3",
+        },
+      };
+      const usersFixture = {
+        FirebaseValidUid1234567890: {
+          uid: "FirebaseValidUid1234567890",
+          email: "aluno1@example.com",
+          nome: "Aluno Um",
+          onboarding_completo: true,
+        },
+      };
+      const subsFixture = {
+        FirebaseValidUid1234567890: {
+          uid: "FirebaseValidUid1234567890",
+          planId: "anual",
+          status: "approved",
+          expiresAt: "2028-01-01T00:00:00.000Z",
+        },
+      };
+      const cronFixture = {
+        FirebaseValidUid1234567890: {
+          semanas: [{ week: 1, topic: "Revisão", focus: "Matemática", estimatedHours: 10 }],
+        },
+      };
+
+      const credsRawBefore = JSON.stringify(credsFixture, null, 2);
+      fs.writeFileSync(path.join(tmpDir, "usuarios_credenciais.json"), credsRawBefore, "utf-8");
+      fs.writeFileSync(path.join(tmpDir, "usuarios.json"), JSON.stringify(usersFixture, null, 2), "utf-8");
+      fs.writeFileSync(path.join(tmpDir, "subscriptions.json"), JSON.stringify(subsFixture, null, 2), "utf-8");
+      fs.writeFileSync(path.join(tmpDir, "cronogramas.json"), JSON.stringify(cronFixture, null, 2), "utf-8");
+
+      const report = simulateLegacyMigration({
+        dataDir: tmpDir,
+        createBackupSnapshot: true,
+      });
+
+      expect(report.mode).toBe("simulation_dry_run");
+      expect(report.backupCreated).toBe(true);
+      expect(report.backupDir).toBeTruthy();
+
+      const conflictTypes = report.conflicts.map((c) => c.type);
+      expect(conflictTypes).toContain("duplicate_uid");
+      expect(conflictTypes).toContain("reserved_admin_collision");
+      expect(conflictTypes).toContain("role_downgraded");
+
+      const aluno1 = report.plannedAccounts.find((a) => a.nome === "Aluno Um");
+      expect(aluno1?.targetRole).toBe("user");
+      expect(aluno1?.hasActivePlan).toBe(true);
+      expect(aluno1?.planId).toBe("anual");
+      expect(aluno1?.hasCronograma).toBe(true);
+      expect(aluno1?.hasOnboardingHistory).toBe(true);
+      expect(aluno1?.action).toBe("already_firebase_uid_sync_firestore");
+
+      // Redacted credential backup must NEVER contain raw salt/hash
+      const redactedBackup = fs.readFileSync(
+        path.join(report.backupDir!, "usuarios_credenciais.redacted.json"),
+        "utf-8"
+      );
+      expect(redactedBackup).toContain("hasScryptHash");
+      expect(redactedBackup).not.toContain("fixture_salt_1");
+      expect(redactedBackup).not.toContain("fixture_hash_1");
+
+      // Original fixture must remain 100% unmodified
+      expect(fs.readFileSync(path.join(tmpDir, "usuarios_credenciais.json"), "utf-8")).toBe(credsRawBefore);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
