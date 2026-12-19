@@ -178,7 +178,7 @@ export default function Layout({
         },
         { id: 'planos', label: 'Plano & Assinatura', icon: Crown },
         ...(isExclusiveAdmin
-          ? [{ id: 'admin', label: 'Painel Admin', icon: ShieldCheck, isNew: true }]
+          ? [{ id: 'admin', label: 'Painel Administrativo', icon: ShieldCheck, isNew: true }]
           : []),
         { id: 'sobre', label: 'Sobre o App', icon: Info },
       ]

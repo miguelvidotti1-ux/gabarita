@@ -28,11 +28,11 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
     expect(rulesContent).toMatch(/match \/test\/\{testId\}\s*\{[\s\S]*?allow get:\s*if testId == 'connection';[\s\S]*?allow list, write:\s*if false;/);
   });
 
-  it('enforces exclusive verified bootstrap admin email and never trusts mutable user doc role', () => {
-    const adminBlock = rulesContent.match(/function isAdmin\(\)\s*\{[\s\S]*?\n\s*\}/)?.[0] || '';
-    expect(adminBlock).toContain("request.auth.token.email == 'miguelvidotti1@gmail.com'");
-    expect(adminBlock).toContain('request.auth.token.email_verified == true');
-    expect(adminBlock).not.toContain(".data.role == 'admin'");
+  it('never grants direct administrative access to Firestore clients', () => {
+    expect(rulesContent).toContain('function isAdmin() { return false; }');
+    expect(rulesContent).not.toContain('request.auth.token.email ==');
+    expect(rulesContent).toContain('accessBlocks/$(request.auth.uid)');
+    expect(rulesContent).toContain("'statusConta', 'revokedBefore'");
   });
 
   it('isolates /users/{userId} PII from cross-user reads and non-admin directory listing', () => {

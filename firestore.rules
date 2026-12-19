@@ -16,7 +16,10 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null &&
+        (!exists(/databases/$(database)/documents/accessBlocks/$(request.auth.uid)) ||
+         (get(/databases/$(database)/documents/accessBlocks/$(request.auth.uid)).data.blocked == false &&
+          request.auth.token.auth_time > get(/databases/$(database)/documents/accessBlocks/$(request.auth.uid)).data.after));
     }
 
     function isValidId(id) {
@@ -31,13 +34,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Exclusive Admin Gate: strictly miguelvidotti1@gmail.com with verified email token
-    // Never trusts mutable role fields stored inside /users/{uid}.
-    function isAdmin() {
-      return isSignedIn() &&
-             request.auth.token.email == 'miguelvidotti1@gmail.com' &&
-             request.auth.token.email_verified == true;
-    }
+    // Privileged operations go through the verified server only.
+    // Admin SDK uses IAM, never a Firestore browser grant.
+    function isAdmin() { return false; }
 
     // 3. Entity Validation Blueprints
     function isValidUser(data) {
@@ -79,8 +78,8 @@ service cloud.firestore {
              (!('totalResolvedQuestions' in data) || (data.totalResolvedQuestions is number && data.totalResolvedQuestions >= 0)) &&
              (!('totalCorrectQuestions' in data) || (data.totalCorrectQuestions is number && data.totalCorrectQuestions >= 0)) &&
              (!('simulatedCount' in data) || (data.simulatedCount is number && data.simulatedCount >= 0)) &&
-             (!('role' in data) || (data.role in ['admin', 'user'])) &&
-             (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64)) &&
+             (!('role' in data) || (data.role == 'user')) &&
+             (!('revokedBefore' in data) && !('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64)) &&
              (!('planUpdatedAt' in data) || (data.planUpdatedAt is string && data.planUpdatedAt.size() <= 128)) &&
              (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 64)) &&
              (!('paymentProvider' in data) || (data.paymentProvider is string && data.paymentProvider.size() <= 64)) &&
@@ -96,7 +95,7 @@ service cloud.firestore {
     function hasNoPrivilegedUserFields(data) {
       return (!('role' in data) || data.role == 'user') &&
              (!('statusConta' in data) || data.statusConta == 'ativo') &&
-             !('activePlanId' in data) &&
+             !('revokedBefore' in data) && !('activePlanId' in data) &&
              !('planUpdatedAt' in data) &&
              !('paymentStatus' in data) &&
              !('paymentProvider' in data) &&
@@ -547,7 +546,7 @@ service cloud.firestore {
             (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
             (!('dataCadastro' in existing()) || !('dataCadastro' in incoming()) || incoming().dataCadastro == existing().dataCadastro) &&
             !incoming().diff(existing()).affectedKeys().hasAny([
-              'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus', 'paymentProvider', 'paymentId', 'statusConta'
+              'role', 'activePlanId', 'planUpdatedAt', 'paymentStatus', 'paymentProvider', 'paymentId', 'statusConta', 'revokedBefore'
             ])
           )
         );

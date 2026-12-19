@@ -108,7 +108,7 @@ export function simulateLegacyMigration(options?: {
   const exclusiveAdminEmail = (
     options?.exclusiveAdminEmail ||
     process.env.ADMIN_EMAIL ||
-    "miguelvidotti1@gmail.com"
+    ""
   )
     .trim()
     .toLowerCase();
@@ -239,7 +239,7 @@ export function simulateLegacyMigration(options?: {
       emailMasked: maskEmailSafe(cleanEmail),
       nome: cred?.nome || userMatch?.rec?.nome || cleanEmail.split("@")[0],
       source: userMatch ? "both" : "local_credentials",
-      targetRole: cleanEmail === exclusiveAdminEmail ? "admin" : "user",
+      targetRole: "user",
       hasActivePlan: Boolean(sub && (!sub.expiresAt || new Date(sub.expiresAt).getTime() > Date.now())),
       planId: sub?.planId || null,
       hasCronograma,
@@ -271,7 +271,7 @@ export function simulateLegacyMigration(options?: {
       emailMasked: maskEmailSafe(cleanEmail || uid),
       nome: u?.nome || (cleanEmail ? cleanEmail.split("@")[0] : "Estudante"),
       source: "usuarios_json",
-      targetRole: isAdmin ? "admin" : "user",
+      targetRole: "user",
       hasActivePlan: Boolean(sub && (!sub.expiresAt || new Date(sub.expiresAt).getTime() > Date.now())),
       planId: sub?.planId || null,
       hasCronograma,

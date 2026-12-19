@@ -72,6 +72,18 @@ export default function App() {
   const [vestbotPrompt, setVestbotPrompt] = React.useState<string | null>(null);
   const [planInactiveNotice, setPlanInactiveNotice] = React.useState(false);
   const [isExclusiveAdmin, setIsExclusiveAdmin] = React.useState(false);
+  React.useEffect(() => {
+    if (!isExclusiveAdmin) return;
+    const refresh = async () => {
+      try {
+        const response = await authFetch('/api/auth/me',{cache:'no-store'});
+        if (!response.ok || !(await response.json()).isExclusiveAdmin) setIsExclusiveAdmin(false);
+      } catch { setIsExclusiveAdmin(false); }
+    };
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus',refresh); };
+  }, [isExclusiveAdmin]);
   const [twoFactorConfigured, setTwoFactorConfigured] = React.useState(false);
   const [blockedAccountNotice, setBlockedAccountNotice] = React.useState(false);
   const [emailNoticeDismissed, setEmailNoticeDismissed] = React.useState(false);
@@ -161,6 +173,7 @@ export default function App() {
     testConnection();
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setIsExclusiveAdmin(false);
       try {
         if (currentUser) {
           setBlockedAccountNotice(false);
@@ -206,7 +219,9 @@ export default function App() {
           }
 
           setInMemoryAuthToken(null);
+          if (auth.currentUser?.uid !== currentUser.uid) return;
           setIsExclusiveAdmin(adminAllowed);
+          if (adminAllowed) setActiveTab('home');
           setTwoFactorConfigured(twoFaEnabled);
           setUser(currentUser);
         } else {
@@ -220,10 +235,10 @@ export default function App() {
                   uid: data.uid,
                   email: data.email || '',
                   displayName: data.nome || 'Estudante',
-                  role: data.isExclusiveAdmin ? 'admin' : 'user',
+                  role: 'user',
                   emailVerified: Boolean(data.emailVerified),
                 });
-                setIsExclusiveAdmin(Boolean(data.isExclusiveAdmin));
+                setIsExclusiveAdmin(false);
                 setTwoFactorConfigured(Boolean(data.twoFactorConfigured));
                 cookieRestored = true;
               }
@@ -468,6 +483,7 @@ export default function App() {
           />
         );
       case 'planos':
+        if(isExclusiveAdmin) return <p>Acesso premium integral incluído no perfil administrativo.</p>;
         return (
           <PlanSelection
             onComplete={() => {
@@ -563,10 +579,7 @@ export default function App() {
               onBackToLanding={() => setShowLogin(false)}
               onLoginSuccess={(userObj, isNewUser) => {
                 setUser(userObj);
-                if (userObj?.isExclusiveAdmin) {
-                  setIsExclusiveAdmin(true);
-                  setTwoFactorConfigured(Boolean(userObj?.twoFactorConfigured));
-                }
+                // Only /api/auth/me may enable the panel.
                 if (isNewUser || selectedPlanForCheckout) {
                   setActiveTab('planos');
                 } else {

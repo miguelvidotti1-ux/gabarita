@@ -82,7 +82,7 @@ export function createSessionToken(params: {
   const payload: SessionTokenPayload = {
     uid: params.uid,
     email: params.email.toLowerCase().trim(),
-    role: params.role || "user",
+    role: "user",
     jti: randomBytes(16).toString("hex"),
     iat: now,
     exp: now + ttlMs,
@@ -148,7 +148,7 @@ export function verifySessionToken(rawOrBearer?: string | null): SessionTokenPay
     const payload: SessionTokenPayload = {
       uid: String(parsed.uid),
       email: String(parsed.email).toLowerCase(),
-      role: parsed.role === "admin" ? "admin" : "user",
+      role: "user",
       jti: String(parsed.jti),
       iat: Number(parsed.iat),
       exp: Number(parsed.exp),
@@ -229,28 +229,6 @@ export function verifyTotpCode(secretBase32: string, code: string, timestampMs =
   return false;
 }
 
-export function isAdminKeyValid(req: Request): boolean {
-  const configuredKey = (process.env.ADMIN_KEY || "").trim();
-  if (!configuredKey) return false;
-  // Query parameter ?admin_key= is explicitly rejected so secrets never leak in URLs/logs
-  const providedHeader = req.headers["x-admin-key"];
-  const provided = Array.isArray(providedHeader) ? providedHeader[0] : providedHeader;
-  if (!provided || typeof provided !== "string") return false;
-  const keyMatch = timingSafeEqualStr(provided.trim(), configuredKey);
-  if (!keyMatch) return false;
-
-  const totpSecret = (process.env.ADMIN_2FA_SECRET || "").trim();
-  if (totpSecret) {
-    const totpHeader = req.headers["x-admin-totp"];
-    const totp = Array.isArray(totpHeader) ? totpHeader[0] : totpHeader;
-    if (!totp || !verifyTotpCode(totpSecret, totp)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// ===== Security Headers =====
 export const securityHeadersMiddleware: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -325,7 +303,7 @@ export const strictCorsMiddleware: RequestHandler = (req: Request, res: Response
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key, X-Admin-TOTP");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     if (req.method === "OPTIONS") {
       return res.status(204).end();
     }

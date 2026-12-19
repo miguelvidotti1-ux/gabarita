@@ -1,3 +1,5 @@
+> Historical notes. For the new Firebase owner policy see docs/OWNER.md. Legacy admin headers and email-only authorization are retired.
+
 # Security Summary
 
 **Reviewed Files**: 60
@@ -134,7 +136,7 @@ File upload routes pass raw buffers through `detectBufferMime` and `validateUplo
 | Issue Type | Unverified Account Takeover / Admin Escalation |
 | Impact | Critical |
 | Affected File | `server.ts:1670`, `server/authMiddleware.ts:158` |
-| Test Scenario | Sending `POST /api/auth/register` with the reserved bootstrap admin e-mail (`miguelvidotti1@gmail.com`) or resolving a custom unverified session carrying the admin e-mail. |
+| Test Scenario | Sending `POST /api/auth/register` with the reserved bootstrap admin e-mail (`ADMIN_EMAIL`) or resolving a custom unverified session carrying the admin e-mail. |
 
 #### How It Was Fixed
 `POST /api/auth/register` rejects registering the reserved admin e-mail with a uniform HTTP `409`, and `resolveAuthenticatedUser()` in `server/authMiddleware.ts` refuses to promote custom unverified sessions via `ADMIN_EMAIL_FALLBACK`.
@@ -142,9 +144,9 @@ File upload routes pass raw buffers through `detectBufferMime` and `validateUplo
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Registration payload targets `miguelvidotti1@gmail.com` at `server.ts:1670` | Checked against `adminReservedEmail` before account creation |
+| 1 | Registration payload targets `ADMIN_EMAIL` at `server.ts:1670` | Checked against `adminReservedEmail` before account creation |
 | 2 | Match returns generic HTTP `409` | Account takeover blocked without creating local credentials |
-| 3 | Custom session token for `miguelvidotti1@gmail.com` (`role: "user"`) hits `resolveAuthenticatedUser()` | `isAdmin` checks strictly `sessionPayload.role === 'admin'`; `emailVerified` stays `false` |
+| 3 | Custom session token for `ADMIN_EMAIL` (`role: "user"`) hits `resolveAuthenticatedUser()` | `isAdmin` checks strictly `sessionPayload.role === 'admin'`; `emailVerified` stays `false` |
 
 #### Conclusion
 **Fix Verified** — Confirmed by both unit test (`src/tests/security.test.ts`, 12/12 passing) and live dev-server HTTP test (`14/14` passing defensive checks).

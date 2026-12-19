@@ -1,3 +1,4 @@
+import { installOwnerRoutes } from './server/ownerRoutes';
 import "dotenv/config";
 import express from "express";
 import path from "path";
@@ -28,7 +29,7 @@ import {
   resolveAuthenticatedUser,
   authenticateFirebaseUser,
   getExclusiveAdminEmail,
-  isVerifiedExclusiveAdmin,
+
   AuthenticatedRequest,
 } from "./server/authMiddleware";
 import {
@@ -44,7 +45,7 @@ import {
   verifyPassword,
   validateImageBuffer,
   validateUploadBuffer,
-  verifyTotpCode,
+
   getTurnstileConfig,
   verifyTurnstileToken,
   timingSafeEqualStr,
@@ -1827,7 +1828,7 @@ Retorne exclusivamente um JSON com este formato:
     const { token } = createSessionToken({
       uid: fbUser.uid,
       email: fbUser.email,
-      role: fbUser.role,
+      role: "user",
       lembrar,
     });
 
@@ -1855,12 +1856,8 @@ Retorne exclusivamente um JSON com este formato:
         role: fbUser.role,
         emailVerified: Boolean(fbUser.emailVerified),
         statusConta: fbUser.statusConta || "ativo",
-        isExclusiveAdmin: isVerifiedExclusiveAdmin({
-          uid: fbUser.uid,
-          email: fbUser.email,
-          emailVerified: fbUser.emailVerified,
-        }),
-        twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
+        isExclusiveAdmin: fbUser.role === "admin",
+        twoFactorConfigured: false,
       },
     });
   });
@@ -2061,31 +2058,6 @@ Retorne exclusivamente um JSON com este formato:
     return res.json({ success: true, mensagem: "Todas as sessões foram encerradas." });
   });
 
-  app.post("/api/auth/admin/2fa/verify", requireAuth, (req, res) => {
-    const authUser = (req as AuthenticatedRequest).authUser!;
-    if (authUser.role !== "admin") {
-      return res.status(403).json({ erro: "Acesso restrito a administradores." });
-    }
-    const totpSecret = (process.env.ADMIN_2FA_SECRET || "").trim();
-    if (!totpSecret) {
-      return res.json({ verified: true, twoFactorConfigured: false });
-    }
-    const code = String(req.body?.code || "");
-    if (!verifyTotpCode(totpSecret, code)) {
-      logSecurityEvent({
-        level: "warn",
-        event: "admin_2fa_verify_failed",
-        actor: authUser.email || authUser.uid,
-        ip: getClientIp(req),
-        path: req.path,
-        method: req.method,
-        status: 401,
-      });
-      return res.status(401).json({ verified: false, erro: "Código 2FA inválido." });
-    }
-    return res.json({ verified: true, twoFactorConfigured: true });
-  });
-
   app.post("/api/vip/resgatar", requireAuth, authRateLimiter, (req, res) => {
     const authUser = (req as AuthenticatedRequest).authUser!;
     const rawKey = req.body?.chave ?? req.body?.codigo ?? "";
@@ -2205,11 +2177,7 @@ Retorne exclusivamente um JSON com este formato:
       } catch {}
     }
     const subscription = getVerifiedSubscription(authUser.uid, authUser.email);
-    const isExclusiveAdmin = isVerifiedExclusiveAdmin({
-      uid: authUser.uid,
-      email: authUser.email,
-      emailVerified: authUser.emailVerified,
-    });
+    const isExclusiveAdmin = authUser.role === "admin";
     return res.json({
       uid: user.uid,
       nome: user.nome,
@@ -2218,7 +2186,7 @@ Retorne exclusivamente um JSON com este formato:
       emailVerified: Boolean(authUser.emailVerified),
       statusConta: authUser.statusConta || "ativo",
       isExclusiveAdmin,
-      twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
+      twoFactorConfigured: false,
       hasActiveSubscription: authUser.hasActiveSubscription,
       subscription,
       onboarding_completo: user.onboarding_completo,
@@ -2659,8 +2627,9 @@ Retorne APENAS um objeto JSON no formato:
       securityAlertsCount: securityAlerts.length,
       clientErrors: clientErrorLogs.slice(0, 30),
       subscriptions: subscriptionsList.slice(0, 100),
-      payments: Object.values(paymentsMap).slice(-50).reverse(),
-      twoFactorConfigured: Boolean((process.env.ADMIN_2FA_SECRET || "").trim()),
+      grossApproved: Object.values(paymentsMap).reduce((total,p)=>total+(p.status==='approved' && Number.isFinite(p.amount)?p.amount:0),0),
+      payments: Object.values(paymentsMap).reverse(),
+      twoFactorConfigured: false,
     });
   });
 
@@ -2694,7 +2663,7 @@ Retorne APENAS um objeto JSON no formato:
     logSecurityEvent({
       level: "info",
       event: "admin_vip_key_added",
-      actor: authUser?.email || "admin_key",
+      actor: authUser!.uid,
       ip: getClientIp(req),
       path: req.path,
       method: req.method,
@@ -2713,7 +2682,7 @@ Retorne APENAS um objeto JSON no formato:
     logSecurityEvent({
       level: "warn",
       event: "admin_vip_key_removed",
-      actor: authUser?.email || "admin_key",
+      actor: authUser!.uid,
       ip: getClientIp(req),
       path: req.path,
       method: req.method,
@@ -2723,37 +2692,7 @@ Retorne APENAS um objeto JSON no formato:
     return res.json({ success: true, fileKeys: updated });
   });
 
-  app.post("/api/admin/security/revoke-user", requireAdmin, (req, res) => {
-    const authUser = (req as AuthenticatedRequest).authUser;
-    const targetUid = String(req.body?.uid || "").trim();
-    const targetEmail = String(req.body?.email || "").trim().toLowerCase();
-    const action = req.body?.action === "unblock" ? "unblock" : "revoke_or_block";
-
-    if (!targetUid && !targetEmail) {
-      return res.status(400).json({ erro: "Informe uid ou email do usuário." });
-    }
-    if (targetEmail && targetEmail === getExclusiveAdminEmail()) {
-      return res.status(400).json({ erro: "A conta do administrador exclusivo não pode ser bloqueada." });
-    }
-
-    if (action === "revoke_or_block") {
-      revokeAllUserSessions(targetUid, targetEmail || undefined);
-    }
-
-    logSecurityEvent({
-      level: "warn",
-      event: action === "unblock" ? "admin_user_unblocked" : "admin_user_revoked_or_blocked",
-      actor: authUser?.email || "admin_key",
-      ip: getClientIp(req),
-      path: req.path,
-      method: req.method,
-      status: 200,
-      detail: { targetUid, targetEmail: targetEmail || undefined },
-    });
-
-    return res.json({ success: true, action });
-  });
-
+  installOwnerRoutes(app);
   app.get("/api/admin/migration-simulation", requireAdmin, (_req, res) => {
     const report = simulateLegacyMigration({
       dataDir: DATA_DIR,

@@ -1,3 +1,4 @@
+import AuthenticatorSetup from './AuthenticatorSetup';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Check, ShieldCheck, KeyRound, Eye, EyeOff } from 'lucide-react';
@@ -191,6 +192,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
                 </div>
               </div>
 
+              {isOpen && currentUser?.emailVerified && <AuthenticatorSetup key={currentUser.uid} user={currentUser}/> }
               {/* Alteração segura de senha */}
               <div className="py-3.5 border-b border-[var(--border-light)] space-y-3">
                 <div className="flex items-center justify-between gap-3">

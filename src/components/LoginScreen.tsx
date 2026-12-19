@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  getMultiFactorResolver, TotpMultiFactorGenerator,
   signInWithPopup,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
@@ -145,6 +146,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
     return resp.json().catch(() => ({}));
   };
 
+  async function resolveMfa(error:any) {
+    if(error?.code!=='auth/multi-factor-auth-required') throw error;
+    const resolver=getMultiFactorResolver(auth,error);
+    const factor=resolver.hints.find(f=>f.factorId===TotpMultiFactorGenerator.FACTOR_ID);
+    const code=factor && window.prompt('Informe o código de seis dígitos do aplicativo autenticador.');
+    if(!factor || !code || !/^\d{6}$/.test(code)) throw Error('Validação do autenticador cancelada.');
+    return resolver.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(factor.uid,code));
+  }
+
   // Social login via Google (Firebase Authentication)
   const loginSocialGoogle = async () => {
     setLoading(true);
@@ -152,7 +162,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      const result = await signInWithPopup(auth, provider);
+      const result = await signInWithPopup(auth, provider).catch(resolveMfa);
       if (!result.user?.uid || !result.user?.email) {
         throw new Error('Conta Google não retornou identificador válido.');
       }
@@ -235,7 +245,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
 
       let userObj: any = null;
       try {
-        const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const res = await signInWithEmailAndPassword(auth, cleanEmail, password).catch(async error=>{
+          if(error.code!=='auth/multi-factor-auth-required') throw error;
+          try{return await resolveMfa(error);}catch{throw Object.assign(Error(),{code:'mfa-failed'});}
+        });
         const profileSync = await syncUserProfileToFirestore(res.user);
         if (profileSync.statusConta === 'bloqueado') {
           await signOut(auth).catch(() => {});
@@ -253,6 +266,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
         };
       } catch (fbErr: any) {
         const code = String(fbErr?.code || '');
+        if(code==='mfa-failed'){showToast('error','Não foi possível confirmar o segundo fator.');return;}
         if (code === 'auth/user-disabled') {
           showToast('error', 'Esta conta foi desativada. Entre em contato com o suporte.');
           setLoading(false);

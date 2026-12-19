@@ -13,3 +13,5 @@ data/simulado_imagens/
 .jwt_secret
 gabarita.db
 DRAFT_firestore.rules
+
+server-build/

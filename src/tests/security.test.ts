@@ -3,14 +3,14 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import type { Request, Response } from "express";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { vi, afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createRateLimiter,
   createSessionToken,
   generateTotpCode,
   getTurnstileConfig,
   hashPassword,
-  isAdminKeyValid,
+
   isOriginAllowed,
   isUserTokenRevoked,
   isValidTurnstileKey,
@@ -33,7 +33,7 @@ import {
   isPaymentAlreadyActivated,
   recordActivatedSubscription,
 } from "../../server/subscriptionStore";
-import { isVerifiedExclusiveAdmin, resolveAuthenticatedUser } from "../../server/authMiddleware";
+import { requireAdmin, resolveAuthenticatedUser } from "../../server/authMiddleware";
 import { resolveSpotifySessionCookieOnly } from "../../server/spotifyRoutes";
 import { simulateLegacyMigration } from "../../server/migrationSimulator";
 import { evaluatePremiumFromDoc } from "../features/sisu/sisuService";
@@ -149,43 +149,13 @@ describe("Security Controls Verification", () => {
     expect(verifyPassword("SenhaErrada123", "salt_seguro_test", hash)).toBe(false);
   });
 
-  it("validates admin API key via header + RFC 6238 TOTP and rejects ?admin_key= query strings", () => {
-    const prevKey = process.env.ADMIN_KEY;
-    const prevTotp = process.env.ADMIN_2FA_SECRET;
-    process.env.ADMIN_KEY = "super-secret-admin-key-test";
-    process.env.ADMIN_2FA_SECRET = "JBSWY3DPEHPK3PXP";
-
-    try {
-      const validTotp = generateTotpCode(process.env.ADMIN_2FA_SECRET);
-      expect(verifyTotpCode(process.env.ADMIN_2FA_SECRET, validTotp)).toBe(true);
-      expect(verifyTotpCode(process.env.ADMIN_2FA_SECRET, "000000")).toBe(false);
-
-      // Query param alone must fail
-      const queryOnlyReq = makeMockReq({
-        query: { admin_key: "super-secret-admin-key-test" } as any,
-      });
-      expect(isAdminKeyValid(queryOnlyReq)).toBe(false);
-
-      // Header key without 2FA must fail when ADMIN_2FA_SECRET is set
-      const noTotpReq = makeMockReq({
-        headers: { "x-admin-key": "super-secret-admin-key-test" },
-      });
-      expect(isAdminKeyValid(noTotpReq)).toBe(false);
-
-      // Header key + valid TOTP succeeds
-      const validReq = makeMockReq({
-        headers: {
-          "x-admin-key": "super-secret-admin-key-test",
-          "x-admin-totp": validTotp,
-        },
-      });
-      expect(isAdminKeyValid(validReq)).toBe(true);
-    } finally {
-      if (prevKey === undefined) delete process.env.ADMIN_KEY;
-      else process.env.ADMIN_KEY = prevKey;
-      if (prevTotp === undefined) delete process.env.ADMIN_2FA_SECRET;
-      else process.env.ADMIN_2FA_SECRET = prevTotp;
-    }
+  it("denies non-Firebase requests even with legacy headers or query parameters",async()=>{
+    const req=makeMockReq({headers:{'x-admin-key':'retired'},query:{admin_key:'retired'} as any});
+    const next=vi.fn();
+    const res={setHeader:vi.fn(),status:vi.fn().mockReturnThis(),json:vi.fn()};
+    await requireAdmin(req,res as any,next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
   });
 
   it("enforces sliding-window rate limits with 429 and Retry-After header", () => {
@@ -303,14 +273,16 @@ describe("Security Controls Verification", () => {
   it("blocks admin elevation on unverified custom session tokens even for admin email", async () => {
     const { token } = createSessionToken({
       uid: "user_spoof_test",
-      email: "miguelvidotti1@gmail.com",
-      role: "user",
+      email: "reserved@example.invalid",
+      role: "admin",
     });
 
     const req = makeMockReq({
       headers: { authorization: `Bearer ${token}` },
     });
+    const check=vi.spyOn(await import('../../server/owner'),'accessAllowed').mockResolvedValue(true);
     const resolved = await resolveAuthenticatedUser(req);
+    check.mockRestore();
     expect(resolved).not.toBeNull();
     expect(resolved?.role).toBe("user");
     expect(resolved?.hasActiveSubscription).toBe(false);
@@ -318,8 +290,8 @@ describe("Security Controls Verification", () => {
 
     // Client-side helper must also never promote purely from email string
     const clientEval = evaluatePremiumFromDoc({
-      email: "miguelvidotti1@gmail.com",
-      role: "user",
+      email: "reserved@example.invalid",
+      role: "admin",
     });
     expect(clientEval.isAdmin).toBe(false);
   });
@@ -360,63 +332,6 @@ describe("Security Controls Verification", () => {
     }
   });
 
-  it("enforces exclusive verified admin email and optional ADMIN_UID pin", () => {
-    const prevEmail = process.env.ADMIN_EMAIL;
-    const prevUid = process.env.ADMIN_UID;
-    process.env.ADMIN_EMAIL = "miguelvidotti1@gmail.com";
-    delete process.env.ADMIN_UID;
-
-    try {
-      expect(
-        isVerifiedExclusiveAdmin({
-          uid: "uid_admin_real",
-          email: "miguelvidotti1@gmail.com",
-          emailVerified: true,
-        })
-      ).toBe(true);
-
-      // Must reject unverified e-mail
-      expect(
-        isVerifiedExclusiveAdmin({
-          uid: "uid_admin_real",
-          email: "miguelvidotti1@gmail.com",
-          emailVerified: false,
-        })
-      ).toBe(false);
-
-      // Must reject any other account even if verified
-      expect(
-        isVerifiedExclusiveAdmin({
-          uid: "uid_other",
-          email: "other@example.com",
-          emailVerified: true,
-        })
-      ).toBe(false);
-
-      // Must enforce ADMIN_UID when configured
-      process.env.ADMIN_UID = "uid_admin_real";
-      expect(
-        isVerifiedExclusiveAdmin({
-          uid: "uid_admin_real",
-          email: "miguelvidotti1@gmail.com",
-          emailVerified: true,
-        })
-      ).toBe(true);
-      expect(
-        isVerifiedExclusiveAdmin({
-          uid: "uid_mismatch",
-          email: "miguelvidotti1@gmail.com",
-          emailVerified: true,
-        })
-      ).toBe(false);
-    } finally {
-      if (prevEmail === undefined) delete process.env.ADMIN_EMAIL;
-      else process.env.ADMIN_EMAIL = prevEmail;
-      if (prevUid === undefined) delete process.env.ADMIN_UID;
-      else process.env.ADMIN_UID = prevUid;
-    }
-  });
-
   it("invalidates tokens issued before revocation cutoff and allows newer tokens", () => {
     const uid = "uid_revoke_cutoff_test";
     const email = "cutoff-test@example.com";
@@ -449,7 +364,7 @@ describe("Security Controls Verification", () => {
           salt: "fixture_salt_2",
           hash: "fixture_hash_2",
         },
-        "miguelvidotti1@gmail.com": {
+        "reserved@example.invalid": {
           uid: "user_local_admin_clash",
           nome: "Colisao Admin",
           role: "admin",
@@ -486,6 +401,7 @@ describe("Security Controls Verification", () => {
       fs.writeFileSync(path.join(tmpDir, "cronogramas.json"), JSON.stringify(cronFixture, null, 2), "utf-8");
 
       const report = simulateLegacyMigration({
+        exclusiveAdminEmail:"reserved@example.invalid",
         dataDir: tmpDir,
         createBackupSnapshot: true,
       });

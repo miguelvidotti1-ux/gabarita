@@ -65,9 +65,7 @@ export function evaluatePremiumFromDoc(
   data: Record<string, unknown> | null | undefined,
   fallbackUser?: UserLike | null
 ): { isPremium: boolean; isAdmin: boolean; planLabel: string } {
-  const role = String(data?.role || fallbackUser?.role || 'user').toLowerCase();
-  const isAdmin = role === 'admin';
-
+  const isAdmin = false;
   const activePlanRaw = String(
     data?.activePlanId ||
       fallbackUser?.activePlanId ||
@@ -115,7 +113,7 @@ export function subscribePremiumStatus(
     if (cancelled) return;
     const base = evaluatePremiumFromDoc(firestoreData, user);
     const serverPlan = String(serverSubState?.planId || '').toLowerCase();
-    const isAdmin = base.isAdmin || serverSubState?.role === 'admin';
+    const isAdmin = serverSubState?.role === 'admin';
     const isPremium = isAdmin || base.isPremium || Boolean(serverSubState?.hasActive);
     let planLabel = base.planLabel;
     if (isAdmin) {

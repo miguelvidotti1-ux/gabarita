@@ -20,17 +20,8 @@ import {
   Clock,
 } from 'lucide-react';
 import { sendPasswordResetEmail } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import { auth } from '../firebase';
+import { PLANOS } from '../../shared/planos';
 import { authFetch } from '../utils/authFetch';
 
 interface AdminPanelProps {
@@ -84,12 +75,6 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [toastMsg, setToastMsg] = React.useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Optional RFC 6238 TOTP gate
-  const [needsTotp, setNeedsTotp] = React.useState(twoFactorConfigured);
-  const [totpCode, setTotpCode] = React.useState('');
-  const [totpVerified, setTotpVerified] = React.useState(!twoFactorConfigured);
-  const [totpChecking, setTotpChecking] = React.useState(false);
-
   // Data stores
   const [overview, setOverview] = React.useState<any>(null);
   const [metrics, setMetrics] = React.useState<any>(null);
@@ -119,101 +104,32 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
     }, 4500);
   }, []);
 
-  const adminFetch = React.useCallback(
-    async (url: string, init: RequestInit = {}) => {
-      const headers = new Headers(init.headers || {});
-      if (totpCode.trim()) {
-        headers.set('X-Admin-TOTP', totpCode.trim());
-      }
-      return authFetch(url, { ...init, headers });
-    },
-    [totpCode]
-  );
-
-  const recordAdminFirestoreLog = React.useCallback(
-    async (acao: string, alvoUid?: string, detalhes?: string) => {
-      const adminUid = auth.currentUser?.uid || currentUser?.uid;
-      if (!adminUid) return;
-      const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const payload: Record<string, string> = {
-        adminUid,
-        adminEmail: String(auth.currentUser?.email || currentUser?.email || '').slice(0, 256),
-        acao: acao.slice(0, 128),
-        criadoEm: new Date().toISOString(),
-      };
-      if (alvoUid) payload.alvoUid = alvoUid.slice(0, 128);
-      if (detalhes) payload.detalhes = detalhes.slice(0, 1000);
-      try {
-        await setDoc(doc(db, 'adminLogs', logId), payload);
-      } catch (err) {
-        console.warn('Não foi possível gravar adminLogs no Firestore:', err);
-      }
-    },
-    [currentUser]
-  );
+  const adminFetch = authFetch;
+  const manage = async (uid:string, action:string, plan?:string) => {
+    const response = await adminFetch('/api/admin/manage', {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid,action,plan})
+    });
+    if (!response.ok) throw Error('Não foi possível confirmar a operação. Atualize o painel.');
+    return response.json();
+  };
 
   const loadAllAdminData = React.useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      // 1. Load Firestore collections authorized for exclusive verified admin
-      const [usersResult, subsResult, logsResult] = await Promise.allSettled([
-        getDocs(query(collection(db, 'users'), limit(200))),
-        getDocs(query(collection(db, 'subscriptions'), limit(200))),
-        getDocs(query(collection(db, 'adminLogs'), orderBy('criadoEm', 'desc'), limit(80))),
-      ]);
-
-      if (usersResult.status === 'fulfilled') {
-        const list: FirestoreUserItem[] = usersResult.value.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            uid: data.uid || d.id,
-            nome: data.nome || data.displayName || 'Estudante',
-            email: data.email || '',
-            statusConta: data.statusConta || 'ativo',
-            role: data.role || 'user',
-            emailVerificado: Boolean(data.emailVerificado),
-            dataCadastro: data.dataCadastro || data.createdAt || '',
-            ultimoAcesso: data.ultimoAcesso || data.updatedAt || '',
-            objetivoVestibular: data.objetivoVestibular || '',
-          };
-        });
-        setFirestoreUsers(list);
-      }
-
-      if (subsResult.status === 'fulfilled') {
-        const sList: FirestoreSubscriptionItem[] = subsResult.value.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            uid: data.uid || d.id,
-            plano: data.plano || 'gratuito',
-            status: data.status || 'pendente',
-            inicio: data.inicio || '',
-            vencimento: data.vencimento || '',
-            pagamentoConfirmado: Boolean(data.pagamentoConfirmado),
-            provider: data.provider || 'manual',
-          };
-        });
-        setFirestoreSubs(sList);
-      }
-
-      if (logsResult.status === 'fulfilled') {
-        const lList: FirestoreAdminLogItem[] = logsResult.value.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            id: d.id,
-            adminUid: data.adminUid || '',
-            adminEmail: data.adminEmail || '',
-            acao: data.acao || '',
-            alvoUid: data.alvoUid || '',
-            detalhes: data.detalhes || '',
-            criadoEm: data.criadoEm || '',
-          };
-        });
-        setFirestoreLogs(lList);
-      }
-
-      // 2. Load backend admin endpoints (guarded by requireAdmin + optional 2FA)
+      let cursor = '';
+      const users:FirestoreUserItem[] = [], subs:FirestoreSubscriptionItem[] = [];
+      do {
+        const result = await adminFetch('/api/admin/directory?cursor='+encodeURIComponent(cursor));
+        if (!result.ok) throw Error('Diretório indisponível. Confirme a autenticação multifator.');
+        const page = await result.json();
+        users.push(...page.users);
+        subs.push(...page.subscriptions);
+        if (!cursor) setFirestoreLogs(page.logs);
+        cursor = page.cursor;
+      } while (cursor);
+      setFirestoreUsers(users);
+      setFirestoreSubs(subs);
       const [ovRes, metRes, logRes, vipRes, simRes] = await Promise.all([
         adminFetch('/api/admin/overview'),
         adminFetch('/api/admin/metrics'),
@@ -224,12 +140,6 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
 
       if (ovRes.status === 403) {
         const errBody = await ovRes.json().catch(() => ({}));
-        if (errBody?.code === 'ADMIN_2FA_REQUIRED') {
-          setNeedsTotp(true);
-          setTotpVerified(false);
-          setLoading(false);
-          return;
-        }
         setErrorMsg(errBody?.erro || 'Acesso administrativo recusado pelo servidor.');
         setLoading(false);
         return;
@@ -243,7 +153,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
       }
       if (vipRes.ok) setVipKeys(await vipRes.json());
       if (simRes.ok) setMigrationSim(await simRes.json());
-      setTotpVerified(true);
+
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erro ao carregar o Painel Administrativo.');
     } finally {
@@ -252,40 +162,8 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
   }, [adminFetch]);
 
   React.useEffect(() => {
-    if (!needsTotp || totpVerified) {
-      loadAllAdminData();
-    } else {
-      setLoading(false);
-    }
-  }, [needsTotp, totpVerified, loadAllAdminData]);
-
-  const handleVerifyTotp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{6}$/.test(totpCode.trim())) {
-      showToast('error', 'Digite os 6 dígitos do código 2FA (TOTP).');
-      return;
-    }
-    setTotpChecking(true);
-    try {
-      const res = await authFetch('/api/auth/admin/2fa/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: totpCode.trim() }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.verified) {
-        showToast('error', data?.erro || 'Código 2FA inválido.');
-        return;
-      }
-      setTotpVerified(true);
-      setNeedsTotp(false);
-      await loadAllAdminData();
-    } catch {
-      showToast('error', 'Falha ao validar código 2FA.');
-    } finally {
-      setTotpChecking(false);
-    }
-  };
+    loadAllAdminData();
+  }, [loadAllAdminData]);
 
   // Merge Firestore subscriptions + server subscriptions by UID for user table
   const subByUid = React.useMemo(() => {
@@ -332,7 +210,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
   }, [firestoreUsers, searchQuery, statusFilter, subByUid]);
 
   const handleToggleBlockUser = (target: FirestoreUserItem) => {
-    if (target.uid === auth.currentUser?.uid || target.email.toLowerCase() === 'miguelvidotti1@gmail.com') {
+    if (target.uid === auth.currentUser?.uid) {
       showToast('error', 'A conta do administrador exclusivo não pode ser bloqueada.');
       return;
     }
@@ -349,28 +227,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
         setBusyActionId(target.uid);
         try {
           const nextStatus = willBlock ? 'bloqueado' : 'ativo';
-          await updateDoc(doc(db, 'users', target.uid), {
-            statusConta: nextStatus,
-            revokedBefore: willBlock ? Date.now() : 0,
-            updatedAt: new Date().toISOString(),
-          });
-
-          await adminFetch('/api/admin/security/revoke-user', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid: target.uid,
-              email: target.email,
-              action: willBlock ? 'revoke_or_block' : 'unblock',
-            }),
-          });
-
-          await recordAdminFirestoreLog(
-            willBlock ? 'usuario_bloqueado' : 'usuario_desbloqueado',
-            target.uid,
-            `Status alterado para ${nextStatus}`
-          );
-
+          await manage(target.uid,willBlock?'block':'unblock');
           setFirestoreUsers((prev) =>
             prev.map((item) => (item.uid === target.uid ? { ...item, statusConta: nextStatus } : item))
           );
@@ -400,12 +257,8 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
       onConfirm: async () => {
         setBusyActionId(target.uid);
         try {
-          await sendPasswordResetEmail(auth, target.email);
-          await recordAdminFirestoreLog(
-            'redefinicao_senha_enviada',
-            target.uid,
-            'Solicitação oficial enviada via Firebase Authentication'
-          );
+          const {email} = await manage(target.uid,'reset');
+          await sendPasswordResetEmail(auth, email);
           showToast('success', `E-mail de redefinição enviado para ${target.email}.`);
         } catch (err: any) {
           showToast('error', err?.message || 'Erro ao enviar e-mail de redefinição.');
@@ -441,7 +294,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
         fileKeys: data.fileKeys || prev.fileKeys,
         totalActive: (data.fileKeys?.length || 0) + prev.envKeysCount,
       }));
-      await recordAdminFirestoreLog('chave_vip_adicionada', undefined, `Prefixo ${cleaned.slice(0, 4)}***`);
+
       showToast('success', 'Chave VIP cadastrada com segurança.');
     } catch {
       showToast('error', 'Erro de rede ao cadastrar chave VIP.');
@@ -472,7 +325,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
             fileKeys: data.fileKeys || prev.fileKeys.filter((k) => k !== keyToRemove),
             totalActive: (data.fileKeys?.length || 0) + prev.envKeysCount,
           }));
-          await recordAdminFirestoreLog('chave_vip_removida', undefined, `Prefixo ${keyToRemove.slice(0, 4)}***`);
+
           showToast('success', 'Chave VIP removida.');
         } finally {
           setBusyActionId(null);
@@ -480,46 +333,6 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
       },
     });
   };
-
-  if (needsTotp && !totpVerified) {
-    return (
-      <div className="max-w-md mx-auto my-12 p-7 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-light)] shadow-xl space-y-5">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-blue-600/15 text-blue-500 flex items-center justify-center">
-            <ShieldCheck size={22} />
-          </div>
-          <div>
-            <h1 className="text-lg font-extrabold text-[var(--text-main)]">Verificação 2FA do Administrador</h1>
-            <p className="text-xs text-[var(--text-muted)]">Informe o código TOTP do seu aplicativo autenticador.</p>
-          </div>
-        </div>
-        <form onSubmit={handleVerifyTotp} className="space-y-4">
-          <div>
-            <label htmlFor="admin-totp-input" className="block text-xs font-semibold text-[var(--text-muted)] mb-1.5">
-              Código de 6 dígitos
-            </label>
-            <input
-              id="admin-totp-input"
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={totpCode}
-              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="000000"
-              className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-light)] text-[var(--text-main)] text-center tracking-[0.35em] font-mono text-lg outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={totpChecking}
-            className="w-full py-3 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white font-bold text-sm transition-colors disabled:opacity-60 cursor-pointer"
-          >
-            {totpChecking ? 'Validando...' : 'Desbloquear Painel Administrativo'}
-          </button>
-        </form>
-      </div>
-    );
-  }
 
   const totalUsersCount = Math.max(firestoreUsers.length, overview?.serverUsersCount || 0);
   const activeSubsCount = overview?.activeSubscriptionsCount ?? metrics?.assinantes ?? 0;
@@ -751,7 +564,7 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
                 ) : (
                   filteredUsers.map((u) => {
                     const sub = subByUid.get(u.uid);
-                    const isSelfAdmin = u.email.toLowerCase() === 'miguelvidotti1@gmail.com';
+                    const isSelfAdmin = u.uid === auth.currentUser?.uid;
                     return (
                       <tr key={u.uid} className="hover:bg-[var(--bg-hover)]/40">
                         <td className="py-3 pr-4">
@@ -791,9 +604,25 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            {!isSelfAdmin && <select aria-label={'Acesso premium de '+u.email} value=""
+                              className="rounded-lg bg-[var(--bg-main)] p-2 text-xs"
+                              onChange={e=>{
+                                const plan=e.currentTarget.value;
+                                if(!plan)return;
+                                setConfirmModal({title:'Acesso premium manual',
+                                  description:(plan==='withdraw'?'Retirar cortesia':('Conceder ou substituir cortesia '+plan))+' para '+u.email+'? Pagamentos existentes serão preservados.',
+                                  confirmLabel:'Confirmar', tone:'primary',onConfirm:async()=>{
+                                    try{await manage(u.uid,plan==='withdraw'?'withdraw':'grant',plan);await loadAllAdminData();}
+                                    catch{showToast('error','Confira o acesso. Assinaturas externas não podem ser sobrescritas.');}
+                                  }});
+                              }}>
+                              <option value="">Gerir plano</option>
+                              {Object.values(PLANOS).map(p=><option key={p.id} value={p.id}>{p.nome} · {p.duracao_dias} dias</option>)}
+                              <option value="withdraw">Retirar cortesia</option>
+                            </select>}
                             <button
                               type="button"
-                              disabled={busyActionId === u.uid}
+                              disabled={busyActionId === u.uid || isSelfAdmin}
                               onClick={() => handleAdminPasswordReset(u)}
                               title="Enviar e-mail de redefinição de senha"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-light)] text-[var(--text-main)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
@@ -891,7 +720,13 @@ export default function AdminPanel({ currentUser, twoFactorConfigured = false }:
           <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-light)] space-y-4">
             <h2 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
               <CreditCard size={16} className="text-emerald-500" />
-              <span>Assinaturas & Pagamentos Recentes</span>
+              <span>Assinaturas e pagamentos</span>
+            </h2>
+            <p>Pagamentos aprovados registrados · {Number(overview?.grossApproved || 0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>
+            <details><summary>Histórico de pagamentos</summary>
+              {(overview?.payments || []).map((p:any)=><p key={p.paymentId} className="text-xs py-2">{p.activatedAt} · {p.planId} · {p.status || 'registrado'} · {Number(p.amount).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>)}
+            </details>
+            <h2 className="font-semibold">Assinaturas recentes
             </h2>
             <div className="space-y-2 max-h-80 overflow-y-auto text-xs">
               {(overview?.subscriptions || []).length === 0 && firestoreSubs.length === 0 ? (

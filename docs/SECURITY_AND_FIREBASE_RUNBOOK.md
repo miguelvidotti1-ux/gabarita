@@ -22,9 +22,9 @@ Este documento descreve a arquitetura de autenticação centralizada, regras de 
 
 ## 2. Acesso Exclusivo de Administrador
 
-- **Administrador exclusivo:** definido por `ADMIN_EMAIL` (padrão `miguelvidotti1@gmail.com`) com verificação obrigatória de `email_verified == true` no token Firebase JWT e opcionalmente fixado por `ADMIN_UID` no ambiente do servidor.
+- **Administrador exclusivo** — ADMIN_EMAIL e ADMIN_UID são obrigatórios no servidor. Siga OWNER.md antes de qualquer implantação.
 - **Bloqueio de escalação:** nem o Firestore (`users/{uid}.role`) nem payloads do cliente podem promover outro usuário a administrador.
-- **2FA Administrativo:** defina `ADMIN_2FA_SECRET` (chave Base32 para RFC 6238 TOTP) no servidor para exigir código de 6 dígitos (`X-Admin-TOTP`) em todas as operações de `/api/admin/*` e no desbloqueio do Painel Administrativo.
+- **Segundo fator** — TOTP pelo Firebase Authentication, obrigatório para administração.
 - **Chaves VIP Institucionais:** configuradas exclusivamente via variável `VIP_KEYS` ou pelo Painel Administrativo (`/api/admin/vip-keys`), nunca por chaves padrão previsíveis em repositório.
 
 ---
@@ -67,7 +67,7 @@ Execute manualmente no Console do Firebase (`gen-lang-client-0419353985`):
    - Configurar alertas de orçamento (GCP Billing Budgets) e métricas de leitura/escrita anômalas.
 4. **Anti-Robô e Variáveis de Ambiente de Produção:**
    - Substituir qualquer valor inválido em `VITE_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` por chaves válidas do Cloudflare Turnstile (`0x...`).
-   - Provisionar `AUTH_SECRET`, `ADMIN_KEY`, `ADMIN_2FA_SECRET`, `ADMIN_UID`, `MP_WEBHOOK_SECRET`, e `APP_URL` no cofre de segredos do provedor.
+   - Provisionar `AUTH_SECRET`, `ADMIN_EMAIL`, `ADMIN_UID`, `MP_WEBHOOK_SECRET`, e `APP_URL` no cofre de segredos do provedor.
 
 ---
 
