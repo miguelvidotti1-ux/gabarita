@@ -477,8 +477,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         auth,
         targetEmail,
         buildPasswordResetActionCodeSettings()
-      ).catch(() => {
-        // Silencia erros de enumeração (ex.: auth/user-not-found) para nunca revelar se a conta existe.
+      ).catch((err: unknown) => {
+        const code = (err as { code?: string })?.code;
+        if (code !== 'auth/user-not-found' && code !== 'auth/user-disabled') throw err;
       });
 
       setRecEmail(targetEmail);

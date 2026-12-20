@@ -17,6 +17,7 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  if (url.searchParams.has('oobCode') || url.pathname.startsWith('/redefinir-senha')) return;
   if (e.request.method !== 'GET' || !url.protocol.startsWith('http') || url.pathname.startsWith('/api/')) return; // nunca cacheia chamadas da API
   e.respondWith(
     fetch(e.request)

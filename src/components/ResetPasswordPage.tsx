@@ -55,7 +55,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
 
   // Armazena o código exclusivamente em memória (nunca em storage, Firestore, URL ou logs).
   const oobCodeRef = useRef<string>('');
-  const initializedRef = useRef<boolean>(false);
+  const verification = useRef<Promise<string> | null>(null);
   const newPasswordInputRef = useRef<HTMLInputElement>(null);
 
   const policy = useMemo(() => evaluatePasswordPolicy(newPassword), [newPassword]);
@@ -77,37 +77,36 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
       // Ignora indisponibilidade de DOM em ambientes restritos
     }
 
-    if (initializedRef.current) return;
-    initializedRef.current = true;
-
-    let capturedMode = '';
-    let capturedCode = '';
-
-    try {
+    // React StrictMode can replay this effect after the URL was sanitized.
+    if (!verification.current) {
       const params = new URLSearchParams(window.location.search);
-      capturedMode = (params.get('mode') || '').trim();
-      capturedCode = (params.get('oobCode') || '').trim();
-
-      // Remove imediatamente mode, oobCode e quaisquer parâmetros da barra de endereços.
-      if (window.location.search || window.location.hash) {
-        window.history.replaceState({}, document.title, RESET_PASSWORD_PATH);
+      const mode = params.get('mode') || '';
+      const code = (params.get('oobCode') || '').trim();
+      window.history.replaceState({}, document.title, RESET_PASSWORD_PATH);
+      if (!code || params.getAll('mode').length !== 1 || params.getAll('oobCode').length !== 1) {
+        setInvalidReason('missing');
+        setStep('invalid');
+        return;
       }
-    } catch {
-      capturedMode = '';
-      capturedCode = '';
+      // Firebase may share the action handler across email templates.
+      if (['verifyEmail', 'recoverEmail', 'verifyAndChangeEmail', 'revertSecondFactorAddition'].includes(mode)) {
+        const hosted = new URL('/__/auth/action', 'https://' + auth.app.options.authDomain);
+        hosted.search = new URLSearchParams({
+          mode, oobCode: code, apiKey: auth.app.options.apiKey || '', lang: 'pt-BR',
+        }).toString();
+        window.location.replace(hosted.href);
+        return;
+      }
+      if (mode !== 'resetPassword' || code.length < 10) {
+        setInvalidReason('missing');
+        setStep('invalid');
+        return;
+      }
+      oobCodeRef.current = code;
+      verification.current = verifyPasswordResetCode(auth, code);
     }
-
-    if (capturedMode !== 'resetPassword' || !capturedCode || capturedCode.length < 10) {
-      oobCodeRef.current = '';
-      setInvalidReason('missing');
-      setStep('invalid');
-      return;
-    }
-
-    oobCodeRef.current = capturedCode;
-
     let cancelled = false;
-    verifyPasswordResetCode(auth, capturedCode)
+    verification.current
       .then(() => {
         if (cancelled) return;
         setStep('form');
@@ -129,13 +128,6 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
 
     return () => {
       cancelled = true;
-    };
-  }, []);
-
-  // Limpa qualquer dado sensível em memória ao desmontar a tela.
-  useEffect(() => {
-    return () => {
-      oobCodeRef.current = '';
     };
   }, []);
 
