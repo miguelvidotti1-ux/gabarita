@@ -7,7 +7,6 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
-  sendPasswordResetEmail,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -41,7 +40,7 @@ interface LoginScreenProps {
   onBackToLanding?: () => void;
 }
 
-type ScreenType = 'login' | 'cadastro' | 'recuperar';
+type ScreenType = 'login' | 'cadastro';
 
 interface ToastState {
   show: boolean;
@@ -90,11 +89,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   const [regLgpdAccepted, setRegLgpdAccepted] = useState(false);
   const [regError, setRegError] = useState('');
   const [verificationNotice, setVerificationNotice] = useState('');
-
-  // Form states - Recuperar
-  const [recEmail, setRecEmail] = useState('');
-  const [recError, setRecError] = useState('');
-  const [recSent, setRecSent] = useState(false);
 
   // Turnstile anti-bot state (automatically inactive when not configured on server)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -405,43 +399,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
     }
   };
 
-  // Recuperar senha (sem enumeração de contas)
-  const handleRecuperar = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRecError('');
-
-    const targetEmail = (recEmail.trim() || email.trim()).toLowerCase();
-    if (!targetEmail || !validarEmail(targetEmail)) {
-      setRecError('Digite um e-mail válido para receber as instruções.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const resp = await fetch('/api/auth/forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: targetEmail, turnstileToken }),
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        setTurnstileReset((n) => n + 1);
-        setRecError(err?.error || 'Não foi possível processar a solicitação.');
-        setLoading(false);
-        return;
-      }
-      await sendPasswordResetEmail(auth, targetEmail).catch(() => {});
-      setRecSent(true);
-      showToast('success', 'Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.');
-    } catch {
-      setTurnstileReset((n) => n + 1);
-      setRecError('Falha ao solicitar recuperação de senha.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // Resgatar VIP Key no backend autenticado
   const handleResgatarVip = async () => {
     const key = vipKey.trim().toUpperCase();
@@ -665,10 +622,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                       </label>
                       <button
                         type="button"
-                        onClick={() => setScreen('recuperar')}
+                        onClick={() => window.location.assign('/recuperar-senha')}
                         className="text-xs text-blue-400 hover:text-blue-300 underline cursor-pointer transition-colors"
                       >
-                        Esqueci minha senha
+                        Esqueci minha senha?
                       </button>
                     </div>
                     <div className="relative">
@@ -930,90 +887,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     className="text-slate-300 font-semibold hover:text-white underline cursor-pointer"
                   >
                     Entrar na plataforma
-                  </button>
-                </div>
-              </motion.div>
-            )}
-
-            {/* ================= TELA DE RECUPERAÇÃO ================= */}
-            {screen === 'recuperar' && (
-              <motion.div
-                key="screen-recuperar"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.25 }}
-              >
-                <div className="mb-6">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#FAFAFA] tracking-tight mb-1.5">
-                    Recuperar senha
-                  </h1>
-                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Informe seu e-mail para receber as instruções de redefinição de acesso.
-                  </p>
-                </div>
-
-                {recSent ? (
-                  <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-center space-y-3">
-                    <div className="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto">
-                      <CheckCircle2 size={24} />
-                    </div>
-                    <h3 className="font-bold text-sm text-white">Solicitação registrada</h3>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      Se o e-mail estiver cadastrado, enviaremos as instruções de redefinição. Verifique sua caixa de entrada e spam.
-                    </p>
-                  </div>
-                ) : (
-                  <form onSubmit={handleRecuperar} noValidate className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
-                        E-mail cadastrado
-                      </label>
-                      <div className="relative">
-                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none" />
-                        <input 
-                          type="email" 
-                          value={recEmail || email}
-                          onChange={(e) => setRecEmail(e.target.value)}
-                          placeholder="estudante@exemplo.com"
-                          required
-                          className="w-full py-3 pl-10 pr-4 bg-[#111520] border border-white/10 focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.25)] rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
-                        />
-                      </div>
-                      {recError && (
-                        <p className="text-xs text-red-400 mt-1.5 flex items-center gap-1">
-                          <AlertCircle size={13} />
-                          <span>{recError}</span>
-                        </p>
-                      )}
-                    </div>
-
-                    <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
-
-                    <button 
-                      type="submit" 
-                      disabled={loading}
-                      className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
-                    >
-                      {loading ? (
-                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      ) : (
-                        <span>Enviar Link de Recuperação</span>
-                      )}
-                    </button>
-                  </form>
-                )}
-
-                <div className="mt-8 pt-6 border-t border-white/5 text-center text-xs text-slate-400">
-                  <button 
-                    type="button" 
-                    onClick={() => {
-                      setScreen('login');
-                      setRecSent(false);
-                    }}
-                    className="text-slate-300 font-semibold hover:text-white underline cursor-pointer"
-                  >
-                    ← Voltar para o login
                   </button>
                 </div>
               </motion.div>

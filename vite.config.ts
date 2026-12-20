@@ -10,6 +10,7 @@ export default defineConfig(({mode}) => {
       react(),
       tailwindcss(),
     ],
+    build: { rollupOptions: { input: { app: path.resolve('index.html'), recovery: path.resolve('recovery.html') } } },
     define: {},
     resolve: {
       alias: {

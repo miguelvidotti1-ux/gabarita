@@ -2841,6 +2841,13 @@ Retorne APENAS um objeto JSON no formato:
     return res.status(404).json({ erro: "Endpoint da API não encontrado." });
   });
 
+  app.get(['/recuperar-senha','/redefinir-senha','/recovery.html'], (req,res,next)=>{
+    res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'});
+    if(process.env.NODE_ENV === 'production') return res.sendFile(path.resolve('dist/recovery.html'));
+    req.url='/recovery.html';
+    next();
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
