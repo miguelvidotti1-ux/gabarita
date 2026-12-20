@@ -573,7 +573,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
     },
     {
       q: 'A correção de redação realmente segue a régua oficial das bancas?',
-      a: 'Sim. O CorrigeBot foi treinado estritamente com os manuais de correção e espelhos oficiais do ENEM (as 5 competências de 200 pontos cada), FUVEST (Tema, Gênero e Coesão), UNICAMP (gêneros discursivos) e UNESP. Cada apontamento é fundamentado gramaticalmente e estruturalmente.'
+      a: 'As correções são estimativas geradas por inteligência artificial com base nos critérios públicos divulgados pelo INEP e bancas de vestibulares (como as competências do ENEM, FUVEST, UNICAMP e UNESP). O sistema não possui vínculo institucional com as bancas oficiais e esta ferramenta não substitui a avaliação humana ou oficial.'
     },
     {
       q: 'Posso usar no smartphone, tablet e computador simultaneamente?',
@@ -723,19 +723,19 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
         {/* Top Floating Badge */}
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-[11px] sm:text-xs font-semibold mb-6 shadow-sm backdrop-blur-md animate-fade-in">
           <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-          <span>Matriz Oficial Atualizada · ENEM, FUVEST, UNICAMP & UNESP 2026</span>
+          <span>Preparação para vestibulares · ENEM, FUVEST, UNICAMP & UNESP 2026</span>
         </div>
 
         {/* Impactful Editorial Headline with Diacritic-Safe Mask Reveal */}
         <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.12] max-w-4xl mx-auto">
           <span className="mask-line-container">
             <span className="mask-line-reveal" style={{ animationDelay: '80ms' }}>
-              Treine exatamente como
+              Treine sua redação
             </span>
           </span>
           <span className="mask-line-container">
             <span className="mask-line-reveal bg-gradient-to-r from-blue-400 via-sky-300 to-indigo-300 bg-clip-text text-transparent" style={{ animationDelay: '220ms' }}>
-              a banca oficial corrige.
+              com os critérios de cada banca.
             </span>
           </span>
         </h1>
@@ -755,7 +755,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               style={{
                 transform: `translate3d(0, ${Math.min(scrollY * 0.06, 25)}px, 0)`,
               }}
-              loading="eager"
+              loading="eager" fetchPriority="high" decoding="async"
             />
             {/* Multi-layered dark vignette blending into the Gabarita dark palette */}
             <div className="absolute inset-0 bg-gradient-to-t from-[#000000] via-[#000000]/40 to-transparent" />
@@ -905,7 +905,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <div className="demo-content-enter pt-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0A0D14] p-3.5 rounded-xl border border-[#1E2534]">
                   <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">Simulação Oficial ENEM</span>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400">Simulado no estilo ENEM</span>
                     <h4 className="text-sm font-bold text-white">Tema: Desafios para a valorização de comunidades tradicionais</h4>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -1039,8 +1039,8 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <p className="text-xs sm:text-sm text-slate-400">ENEM, FUVEST, UNICAMP & UNESP</p>
             </div>
             <div className="space-y-1">
-              <div className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">5 Competências</div>
-              <p className="text-xs sm:text-sm text-slate-400">Régua do espelho oficial Inep</p>
+              <div className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">Redações corrigidas</div>
+              <p className="text-xs sm:text-sm text-slate-400">Referência nos critérios do Inep</p>
             </div>
             <div className="space-y-1">
               <div className="text-3xl sm:text-4xl font-extrabold text-emerald-400 tracking-tight">24h / 7 dias</div>
@@ -1094,7 +1094,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               >
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-xs font-bold uppercase tracking-wider mb-4">
                   <FileText size={13} className="text-blue-400" />
-                  <span>01 · Espelho Oficial Nota 1000</span>
+                  <span>01 · Análise por competência</span>
                 </div>
                 <h4 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                   CorrigeBot Redação
@@ -1105,7 +1105,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                 <div className="space-y-2.5 pt-4 text-xs text-slate-300 font-medium border-t border-[#1E2534] mt-5">
                   <div className="flex items-center gap-2.5">
                     <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
-                    <span>Régua oficial do ENEM e principais bancas paulistas</span>
+                    <span>Critérios de referência do ENEM e principais bancas paulistas</span>
                   </div>
                   <div className="flex items-center gap-2.5">
                     <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
@@ -1303,7 +1303,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                     <div className="flex items-center justify-between border-b border-[#1E2534] pb-3">
                       <div className="flex items-center gap-2">
                         <FileText size={16} className="text-blue-400" />
-                        <span className="text-xs font-bold text-white">Espelho Oficial ENEM · Redação</span>
+                        <span className="text-xs font-bold text-white">Análise por competência ENEM · Redação</span>
                       </div>
                       <div className="px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-black text-xs">
                         960 / 1000 pts
@@ -1448,7 +1448,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               <div className="space-y-4">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 text-xs font-bold uppercase tracking-wider">
                   <FileText size={13} className="text-blue-400" />
-                  <span>01 · Espelho Oficial Nota 1000</span>
+                  <span>01 · Análise por competência</span>
                 </div>
                 <h4 className="text-xl sm:text-2xl font-black text-white">CorrigeBot Redação</h4>
                 <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
@@ -1457,7 +1457,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                 <div className="space-y-2 pt-2 text-xs text-slate-300 font-medium">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
-                    <span>Régua oficial ENEM, FUVEST, UNICAMP e UNESP</span>
+                    <span>Critérios de referência do ENEM, FUVEST, UNICAMP e UNESP</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
@@ -1900,7 +1900,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
           <span className="font-extrabold text-white tracking-tight">gabarita.</span>
         </div>
         <p className="max-w-md mx-auto text-[11px] text-slate-400">
-          Plataforma de alta precisão para vestibulares e redação oficial. Suporte ao estudante via WhatsApp e e-mail: <strong className="text-slate-200">suporte@gabarita.app</strong>
+          Plataforma independente de preparação para vestibulares e prática de redação. Suporte ao estudante via WhatsApp e e-mail: <strong className="text-slate-200">suporte@gabarita.app</strong>
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400">
           {onOpenPrivacy && (
@@ -1909,9 +1909,17 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
               onClick={onOpenPrivacy}
               className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer"
             >
-              Política de Privacidade e LGPD
+              Termos de uso e privacidade
             </button>
           )}
+          <button type="button" className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('gabarita:abrir-cookies'))}>Preferências de cookies</button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('abrir-reembolso'))}
+            className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer"
+          >
+            Reembolso (7 dias CDC)
+          </button>
         </div>
         <div className="text-[10px] text-slate-400 pt-2 border-t border-[#1E2534]/40">
           © 2026 gabarita. Todos os direitos reservados. Ambiente seguro e criptografado.
@@ -1996,7 +2004,7 @@ export const LandingPublica: React.FC<LandingPublicaProps> = ({
                 <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                   <CheckCircle2 size={32} />
                 </div>
-                <h4 className="text-lg font-bold text-white">Pagamento Aprovado com Sucesso!</h4>
+                <h4 className="text-lg font-bold text-white">Obrigado! Seu pagamento foi aprovado.</h4>
                 <p className="text-xs text-slate-300">
                   Seu Plano {activePlanObj.name} foi liberado. Acessando a plataforma...
                 </p>

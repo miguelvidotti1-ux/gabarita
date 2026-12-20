@@ -205,6 +205,12 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                   Você pode confirmar, acessar, corrigir, exportar em formato legível (JSON), revogar sessões ativas em todos os dispositivos ou solicitar a exclusão definitiva dos seus dados a qualquer momento.
                 </p>
               </section>
+              <section className="space-y-1.5">
+                <h3 className="text-sm font-bold text-white">4. Termos de uso do Gabarita</h3>
+                <p>Use o Gabarita para estudar e acompanhar seu progresso. Proteja sua senha, use sua própria conta e envie apenas materiais que você tenha autorização para compartilhar. Evite incluir dados pessoais de terceiros nas redações.</p>
+                <p>Correções por IA, notas e simulações são estimativas de estudo. Confira as regras e os resultados oficiais nos canais de cada banca. Para conhecer preços e períodos de acesso, consulte o plano antes de confirmar a assinatura.</p>
+                <p>Para tirar dúvidas sobre sua conta ou seus dados, feche esta janela e use o botão de suporte pelo WhatsApp.</p>
+              </section>
 
               {isAuthenticated ? (
                 <div className="p-4 rounded-2xl bg-[#090D15] border border-[#1E2534] space-y-3">

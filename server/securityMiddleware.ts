@@ -167,8 +167,17 @@ export function validatePasswordStrength(password: string): { valid: boolean; re
   if (password.length > 128) {
     return { valid: false, reason: "A senha excede o tamanho máximo permitido." };
   }
-  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-    return { valid: false, reason: "A senha deve combinar letras e números." };
+  if (!/[A-Z]/.test(password)) {
+    return { valid: false, reason: "A senha deve conter pelo menos uma letra maiúscula." };
+  }
+  if (!/[a-z]/.test(password)) {
+    return { valid: false, reason: "A senha deve conter pelo menos uma letra minúscula." };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { valid: false, reason: "A senha deve conter pelo menos um número." };
+  }
+  if (!/[^A-Za-z0-9\s]/.test(password)) {
+    return { valid: false, reason: "A senha deve conter pelo menos um caractere especial." };
   }
   return { valid: true };
 }
@@ -252,8 +261,14 @@ export function isAdminKeyValid(req: Request): boolean {
 
 // ===== Security Headers =====
 export const securityHeadersMiddleware: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
+  const isSensitiveResetRoute = req.path === "/redefinir-senha";
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Referrer-Policy", isSensitiveResetRoute ? "no-referrer" : "strict-origin-when-cross-origin");
+  if (isSensitiveResetRoute) {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  }
   res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), usb=()");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");

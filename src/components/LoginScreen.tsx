@@ -16,7 +16,15 @@ import {
 import { auth, syncUserProfileToFirestore } from '../firebase';
 import { TurnstileWidget } from './TurnstileWidget';
 import { authFetch, getClientAuthToken, setInMemoryAuthToken } from '../utils/authFetch';
+import {
+  RESEND_COOLDOWN_SECONDS,
+  buildPasswordResetActionCodeSettings,
+  evaluatePasswordPolicy,
+  isValidEmailFormat,
+  validatePasswordWithFirebase,
+} from '../utils/passwordPolicy';
 import { 
+  ArrowLeft,
   ArrowRight, 
   Key, 
   Sparkles, 
@@ -32,13 +40,15 @@ import {
   Target,
   Award,
   CheckCircle2,
-  BookOpen
+  BookOpen,
+  RefreshCw,
 } from 'lucide-react';
 import { VestibularPro3DMark } from './VestibularProLogo';
 
 interface LoginScreenProps {
   onLoginSuccess?: (userObj: any, isNewUser?: boolean) => void;
   onBackToLanding?: () => void;
+  initialScreen?: ScreenType;
 }
 
 type ScreenType = 'login' | 'cadastro' | 'recuperar';
@@ -49,9 +59,17 @@ interface ToastState {
   message: string;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBackToLanding }) => {
-  const [screen, setScreen] = useState<ScreenType>('login');
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  onLoginSuccess,
+  onBackToLanding,
+  initialScreen = 'login',
+}) => {
+  const [screen, setScreen] = useState<ScreenType>(initialScreen);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setScreen(initialScreen);
+  }, [initialScreen]);
 
   useEffect(() => {
     try {
@@ -95,6 +113,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   const [recEmail, setRecEmail] = useState('');
   const [recError, setRecError] = useState('');
   const [recSent, setRecSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   // Turnstile anti-bot state (automatically inactive when not configured on server)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -329,8 +356,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       setRegError('Informe um e-mail válido.');
       return;
     }
-    if (regPassword.length < 8 || !/[A-Za-z]/.test(regPassword) || !/[0-9]/.test(regPassword)) {
-      setRegError('A senha deve ter pelo menos 8 caracteres, combinando letras e números.');
+    const regPolicy = evaluatePasswordPolicy(regPassword);
+    if (!regPolicy.valid) {
+      setRegError(
+        regPolicy.errorMessage ||
+          'A senha deve ter no mínimo 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.'
+      );
       return;
     }
     if (regPassword !== regConfirmPassword) {
@@ -358,6 +389,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       if (!precheckResp.ok || !precheckData?.ok) {
         setTurnstileReset((n) => n + 1);
         setRegError(precheckData?.error || 'Não foi possível concluir o cadastro com estes dados.');
+        setLoading(false);
+        return;
+      }
+
+      const fbPolicy = await validatePasswordWithFirebase(auth, regPassword);
+      if (!fbPolicy.valid) {
+        setRegError(fbPolicy.message || 'Escolha uma senha mais forte para proteger sua conta.');
         setLoading(false);
         return;
       }
@@ -406,13 +444,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
   };
 
   // Recuperar senha (sem enumeração de contas)
-  const handleRecuperar = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const requestPasswordReset = async (rawEmail: string) => {
     setRecError('');
 
-    const targetEmail = (recEmail.trim() || email.trim()).toLowerCase();
-    if (!targetEmail || !validarEmail(targetEmail)) {
-      setRecError('Digite um e-mail válido para receber as instruções.');
+    const targetEmail = rawEmail.trim().toLowerCase();
+    if (!targetEmail || !isValidEmailFormat(targetEmail)) {
+      setRecError('Digite um e-mail válido para receber o link de recuperação.');
       return;
     }
 
@@ -427,19 +464,42 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         setTurnstileReset((n) => n + 1);
-        setRecError(err?.error || 'Não foi possível processar a solicitação.');
+        setRecError(
+          err?.error ||
+            err?.erro ||
+            'Não foi possível processar a solicitação agora. Aguarde alguns instantes e tente novamente.'
+        );
         setLoading(false);
         return;
       }
-      await sendPasswordResetEmail(auth, targetEmail).catch(() => {});
+
+      await sendPasswordResetEmail(
+        auth,
+        targetEmail,
+        buildPasswordResetActionCodeSettings()
+      ).catch(() => {
+        // Silencia erros de enumeração (ex.: auth/user-not-found) para nunca revelar se a conta existe.
+      });
+
+      setRecEmail(targetEmail);
       setRecSent(true);
-      showToast('success', 'Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.');
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setTurnstileReset((n) => n + 1);
+      showToast(
+        'success',
+        'Se houver uma conta elegível vinculada a esse e-mail, você receberá as instruções.'
+      );
     } catch {
       setTurnstileReset((n) => n + 1);
-      setRecError('Falha ao solicitar recuperação de senha.');
+      setRecError('Não foi possível solicitar a recuperação agora. Tente novamente em instantes.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRecuperar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await requestPasswordReset(recEmail);
   };
 
   // Resgatar VIP Key no backend autenticado
@@ -588,7 +648,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     Entrar no Gabarita
                   </h1>
                   <p id="login-sub" className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Acesse seu cronograma, simulados oficiais e estatísticas de aprovação.
+                    Acesse seu cronograma, pratique com simulados e acompanhe seu desempenho.
                   </p>
                 </div>
 
@@ -665,10 +725,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                       </label>
                       <button
                         type="button"
-                        onClick={() => setScreen('recuperar')}
+                        onClick={() => {
+                          setRecEmail(email.trim());
+                          setRecError('');
+                          setRecSent(false);
+                          setScreen('recuperar');
+                        }}
                         className="text-xs text-blue-400 hover:text-blue-300 underline cursor-pointer transition-colors"
                       >
-                        Esqueci minha senha
+                        Esqueci minha senha?
                       </button>
                     </div>
                     <div className="relative">
@@ -772,11 +837,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('abrir-reembolso'))}
+                    className="text-slate-400 hover:text-white text-xs transition-colors underline cursor-pointer py-1"
+                  >
+                    Política de Reembolso (7 dias CDC)
+                  </button>
 
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                    <ShieldCheck size={14} className="text-emerald-400" />
-                    <span>Ambiente Criptografado SSL • Dados Protegidos pela LGPD</span>
-                  </div>
+
+                  <nav aria-label="Informações e privacidade" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+                    <button type="button" className="py-2 underline underline-offset-4" onClick={() => window.dispatchEvent(new CustomEvent('abrir-privacidade'))}>Termos de uso e privacidade</button>
+                    <button type="button" className="py-2 underline underline-offset-4" onClick={() => window.dispatchEvent(new CustomEvent('gabarita:abrir-cookies'))}>Preferências de cookies</button>
+                  </nav>
                 </div>
 
               </motion.div>
@@ -833,12 +906,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Senha forte (mín. 8 caracteres, letras e números)</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
+                      Senha forte (mín. 8 caracteres, maiúsc., minúsc., número e especial)
+                    </label>
                     <input
                       type="password"
+                      autoComplete="new-password"
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="••••••••"
+                      placeholder="Ex: Estudo@2026"
                       required
                       className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
                     />
@@ -865,7 +941,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                       />
                       <span>
                         Li e concordo com o tratamento dos meus dados pessoais para fins educacionais nos termos da{' '}
-                        <strong className="text-blue-300">LGPD</strong>.
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            window.dispatchEvent(new CustomEvent('abrir-privacidade'));
+                          }}
+                          className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer bg-transparent border-0 p-0 inline text-xs"
+                        >
+                          LGPD e Termos de Uso
+                        </button>.
                       </span>
                     </label>
 
@@ -942,80 +1027,180 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, onBack
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.25 }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
               >
-                <div className="mb-6">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#FAFAFA] tracking-tight mb-1.5">
-                    Recuperar senha
-                  </h1>
-                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Informe seu e-mail para receber as instruções de redefinição de acesso.
-                  </p>
-                </div>
-
                 {recSent ? (
-                  <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-center space-y-3">
-                    <div className="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto">
-                      <CheckCircle2 size={24} />
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.28 }}
+                    className="p-6 bg-[#111520]/90 border border-blue-500/25 rounded-2xl text-center space-y-4 shadow-[0_12px_40px_-16px_rgba(37,99,235,0.35)]"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <motion.div
+                      initial={{ scale: 0.7, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1, y: [0, -4, 0] }}
+                      transition={{
+                        scale: { type: 'spring', stiffness: 260, damping: 18 },
+                        opacity: { duration: 0.25 },
+                        y: { duration: 2.6, repeat: Infinity, ease: 'easeInOut' },
+                      }}
+                      className="w-16 h-16 bg-gradient-to-br from-blue-500/20 to-sky-500/15 border border-blue-400/35 text-sky-400 rounded-2xl flex items-center justify-center mx-auto shadow-[0_0_24px_rgba(56,189,248,0.2)]"
+                    >
+                      <Mail size={28} strokeWidth={2} />
+                    </motion.div>
+
+                    <div className="space-y-2">
+                      <h1 className="text-2xl font-extrabold text-[#FAFAFA] tracking-tight">
+                        Confira seu e-mail
+                      </h1>
+                      <p className="text-sm text-slate-300 leading-relaxed">
+                        Se houver uma conta elegível vinculada a esse e-mail, você receberá as instruções para redefinir sua senha.
+                      </p>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Não encontrou na caixa de entrada? Verifique também a pasta de spam ou lixo eletrônico.
+                      </p>
                     </div>
-                    <h3 className="font-bold text-sm text-white">Solicitação registrada</h3>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      Se o e-mail estiver cadastrado, enviaremos as instruções de redefinição. Verifique sua caixa de entrada e spam.
-                    </p>
-                  </div>
-                ) : (
-                  <form onSubmit={handleRecuperar} noValidate className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
-                        E-mail cadastrado
-                      </label>
-                      <div className="relative">
-                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none" />
-                        <input 
-                          type="email" 
-                          value={recEmail || email}
-                          onChange={(e) => setRecEmail(e.target.value)}
-                          placeholder="estudante@exemplo.com"
-                          required
-                          className="w-full py-3 pl-10 pr-4 bg-[#111520] border border-white/10 focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.25)] rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
-                        />
-                      </div>
-                      {recError && (
-                        <p className="text-xs text-red-400 mt-1.5 flex items-center gap-1">
-                          <AlertCircle size={13} />
-                          <span>{recError}</span>
-                        </p>
-                      )}
+
+                    <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-slate-400 leading-relaxed text-left">
+                      Se você costuma acessar sua conta usando o Google, não precisa redefinir uma senha: volte para o login e use a opção <span className="text-slate-200 font-semibold">Continuar com Google</span>.
                     </div>
+
+                    {recError && (
+                      <p className="text-xs text-red-400 flex items-center justify-center gap-1.5" role="alert">
+                        <AlertCircle size={13} className="shrink-0" />
+                        <span>{recError}</span>
+                      </p>
+                    )}
 
                     <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
 
-                    <button 
-                      type="submit" 
-                      disabled={loading}
-                      className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
-                    >
-                      {loading ? (
-                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      ) : (
-                        <span>Enviar Link de Recuperação</span>
-                      )}
-                    </button>
-                  </form>
-                )}
+                    <div className="space-y-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={loading || resendCooldown > 0}
+                        onClick={() => requestPasswordReset(recEmail)}
+                        className="w-full py-3 px-4 bg-[#1A2130] hover:bg-[#232C40] border border-white/10 text-slate-100 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {loading ? (
+                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <RefreshCw size={14} />
+                            <span>
+                              {resendCooldown > 0
+                                ? `Reenviar e-mail (${resendCooldown}s)`
+                                : 'Reenviar e-mail'}
+                            </span>
+                          </>
+                        )}
+                      </button>
 
-                <div className="mt-8 pt-6 border-t border-white/5 text-center text-xs text-slate-400">
-                  <button 
-                    type="button" 
-                    onClick={() => {
-                      setScreen('login');
-                      setRecSent(false);
-                    }}
-                    className="text-slate-300 font-semibold hover:text-white underline cursor-pointer"
-                  >
-                    ← Voltar para o login
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScreen('login');
+                          setRecSent(false);
+                          setRecError('');
+                        }}
+                        className="w-full py-2.5 text-xs font-semibold text-slate-400 hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <ArrowLeft size={14} />
+                        <span>Voltar para o login</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <>
+                    <div className="mb-6">
+                      <h1 className="text-2xl sm:text-3xl font-extrabold text-[#FAFAFA] tracking-tight mb-1.5">
+                        Esqueceu sua senha?
+                      </h1>
+                      <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                        Digite seu e-mail e enviaremos um link para você criar uma nova senha.
+                      </p>
+                    </div>
+
+                    <form onSubmit={handleRecuperar} noValidate className="space-y-4">
+                      <div>
+                        <label
+                          htmlFor="rec-email"
+                          className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider"
+                        >
+                          E-mail
+                        </label>
+                        <div className="relative">
+                          <Mail
+                            aria-hidden="true"
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none"
+                          />
+                          <input
+                            id="rec-email"
+                            name="rec-email"
+                            type="email"
+                            autoComplete="email"
+                            inputMode="email"
+                            value={recEmail}
+                            onChange={(e) => {
+                              setRecEmail(e.target.value);
+                              if (recError) setRecError('');
+                            }}
+                            placeholder="estudante@exemplo.com"
+                            required
+                            className={`w-full py-3 pl-10 pr-4 bg-[#111520] border rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600 ${
+                              recError
+                                ? 'border-red-500 shadow-[0_0_0_3px_rgba(239,68,68,0.15)]'
+                                : 'border-white/10 focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.25)]'
+                            }`}
+                          />
+                        </div>
+                        {recError && (
+                          <p className="text-xs text-red-400 mt-1.5 flex items-center gap-1" role="alert">
+                            <AlertCircle size={13} className="shrink-0" />
+                            <span>{recError}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <TurnstileWidget onToken={setTurnstileToken} resetSignal={turnstileReset} />
+
+                      <motion.button
+                        whileTap={{ scale: 0.985 }}
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-3.5 px-4 bg-gradient-to-r from-[#1E3A8A] via-blue-600 to-sky-600 hover:from-blue-800 hover:via-blue-500 hover:to-sky-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-600/30 cursor-pointer disabled:opacity-60"
+                      >
+                        {loading ? (
+                          <>
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <span>Enviando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>Enviar link de recuperação</span>
+                            <ArrowRight size={16} />
+                          </>
+                        )}
+                      </motion.button>
+                    </form>
+
+                    <div className="mt-8 pt-6 border-t border-white/5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScreen('login');
+                          setRecSent(false);
+                          setRecError('');
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs text-slate-300 font-semibold hover:text-white transition-colors cursor-pointer"
+                      >
+                        <ArrowLeft size={14} />
+                        <span>Voltar para o login</span>
+                      </button>
+                    </div>
+                  </>
+                )}
               </motion.div>
             )}
 

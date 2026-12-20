@@ -8,8 +8,20 @@
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>gabarita — Treine como a banca corrige</title>
     <meta name="description" content="Redação corrigida no padrão ENEM, FUVEST, UNICAMP e UNESP. IA de vestibular 24h. Simulados com diagnóstico TRI. Playlists de foco com letras." />
+    <link rel="canonical" href="https://gabarita.ai.studio/" />
+    <meta name="robots" content="index, follow" />
+    <link rel="icon" href="/favicon.ico" />
+    <meta property="og:locale" content="pt_BR" />
+    <meta property="og:image:alt" content="Gabarita — preparação para vestibulares" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://gabarita.ai.studio/" />
     <meta property="og:title" content="gabarita — Treine como a banca corrige" />
     <meta property="og:description" content="Redação corrigida no padrão ENEM, FUVEST, UNICAMP e UNESP. IA de vestibular 24h. Simulados com diagnóstico TRI. Playlists de foco com letras." />
+    <meta property="og:image" content="https://gabarita.ai.studio/assets/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="gabarita — Treine como a banca corrige" />
+    <meta name="twitter:description" content="Redação corrigida no padrão ENEM, FUVEST, UNICAMP e UNESP. IA de vestibular 24h. Simulados com diagnóstico TRI. Playlists de foco com letras." />
+    <meta name="twitter:image" content="https://gabarita.ai.studio/assets/og-image.png" />
     <script>
       (function() {
         try {
@@ -58,17 +70,34 @@
         } catch (e) {}
       })();
     </script>
-    <!-- Google Analytics (LGPD: carregado apenas após consentimento explícito) -->
+    <!-- Google Analytics (LGPD: carregado apenas após consentimento explícito; desativado em /redefinir-senha) -->
     <script>
       (function() {
+        var isResetRoute = false;
+        try {
+          isResetRoute = window.location.pathname === '/redefinir-senha';
+        } catch (_) {}
+        if (isResetRoute) {
+          window['ga-disable-G-MD9V98HE12'] = true;
+          try {
+            var metaRef = document.createElement('meta');
+            metaRef.name = 'referrer';
+            metaRef.content = 'no-referrer';
+            document.head.appendChild(metaRef);
+            var metaRobots = document.querySelector('meta[name="robots"]');
+            if (metaRobots) metaRobots.setAttribute('content', 'noindex, nofollow');
+          } catch (_) {}
+          return;
+        }
         var loaded = false;
         function enableGtag() {
+          window['ga-disable-G-MD9V98HE12'] = false;
           if (loaded) return;
           loaded = true;
           window.dataLayer = window.dataLayer || [];
           window.gtag = function(){ window.dataLayer.push(arguments); };
           window.gtag('js', new Date());
-          window.gtag('config', 'G-MD9V98HE12', { anonymize_ip: true });
+          window.gtag('config', 'G-MD9V98HE12', { anonymize_ip: true, page_location: location.origin + location.pathname, page_referrer: '' });
           var s = document.createElement('script');
           s.async = true;
           s.src = 'https://www.googletagmanager.com/gtag/js?id=G-MD9V98HE12';
@@ -82,6 +111,8 @@
         window.addEventListener('gabarita:cookie-consent', function(ev) {
           if (ev && ev.detail && ev.detail.choice === 'all') {
             enableGtag();
+          } else {
+            window['ga-disable-G-MD9V98HE12'] = true;
           }
         });
       })();
@@ -355,7 +386,7 @@
           art.style.cssText = 'width:40px; height:40px; border-radius:6px; overflow:hidden; background:#262626; flex-shrink:0;';
           var safeArt = safeImgUrl(musica.image);
           if (safeArt) {
-            art.innerHTML = '<img src="' + safeArt + '" style="width:100%; height:100%; object-fit:cover;">';
+            art.innerHTML = '<img alt="" loading="lazy" decoding="async" src="' + safeArt + '" style="width:100%; height:100%; object-fit:cover;">';
           } else {
             art.style.display = 'flex';
             art.style.alignItems = 'center';
@@ -1075,7 +1106,7 @@
 
             var safeArt = safeImgUrl(musica.image);
             var imgHtml = safeArt
-                ? '<img class="pc-musica-art" src="' + safeArt + '" alt="">'
+                ? '<img loading="lazy" decoding="async" class="pc-musica-art" src="' + safeArt + '" alt="">'
                 : '<div class="pc-musica-art" style="display:flex;align-items:center;justify-content:center;color:#737373;font-size:18px;">♪</div>';
 
             div.innerHTML =
@@ -1771,7 +1802,7 @@ window.Simulado = (() => {
   function questaoHTML(q, i) {
     const letra = ['A','B','C','D','E'];
     const imagem = q.image
-      ? `<img src="${esc(q.image)}" alt="Figura da questão ${i+1}"
+      ? `<img loading="lazy" decoding="async" src="${esc(q.image)}" alt="Figura da questão ${i+1}"
           style="width:100%;max-height:320px;object-fit:contain;border-radius:10px;margin:10px 0;background:#fff;">`
       : (q.imagem_descricao
           ? `<div style="background:#10141D;border:1px dashed #2A3345;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:12px;color:#9E9E9E;">

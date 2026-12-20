@@ -142,11 +142,12 @@ describe("Security Controls Verification", () => {
   it("enforces strong password rules and scrypt verification", () => {
     expect(validatePasswordStrength("123456").valid).toBe(false);
     expect(validatePasswordStrength("somenteletras").valid).toBe(false);
-    expect(validatePasswordStrength("SenhaForte123").valid).toBe(true);
+    expect(validatePasswordStrength("SenhaForte123").valid).toBe(false);
+    expect(validatePasswordStrength("SenhaForte@123").valid).toBe(true);
 
-    const hash = hashPassword("SenhaForte123", "salt_seguro_test");
-    expect(verifyPassword("SenhaForte123", "salt_seguro_test", hash)).toBe(true);
-    expect(verifyPassword("SenhaErrada123", "salt_seguro_test", hash)).toBe(false);
+    const hash = hashPassword("SenhaForte@123", "salt_seguro_test");
+    expect(verifyPassword("SenhaForte@123", "salt_seguro_test", hash)).toBe(true);
+    expect(verifyPassword("SenhaErrada@123", "salt_seguro_test", hash)).toBe(false);
   });
 
   it("validates admin API key via header + RFC 6238 TOTP and rejects ?admin_key= query strings", () => {

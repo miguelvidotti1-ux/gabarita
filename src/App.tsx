@@ -41,8 +41,11 @@ import DynamicOnboardingModal from './components/DynamicOnboardingModal';
 import PesquisaModal from './components/PesquisaModal';
 import CookieConsentBanner from './components/CookieConsentBanner';
 import PrivacyPolicyModal from './components/PrivacyPolicyModal';
+import RefundPolicyModal from './components/RefundPolicyModal';
 import AdminPanel from './components/AdminPanel';
+import ResetPasswordPage from './components/ResetPasswordPage';
 import { authFetch, setInMemoryAuthToken } from './utils/authFetch';
+import { LOGIN_PATH, RESET_PASSWORD_PATH } from './utils/passwordPolicy';
 
 const SimuladorSisuView = React.lazy(() => import('./features/sisu/SimuladorSisuView'));
 const TreinoRapidoView = React.lazy(() => import('./features/treino/TreinoRapidoView'));
@@ -67,7 +70,41 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = React.useState(false);
   const [showPesquisa, setShowPesquisa] = React.useState(false);
   const [showPrivacy, setShowPrivacy] = React.useState(false);
-  const [showLogin, setShowLogin] = React.useState(false);
+  const [showRefund, setShowRefund] = React.useState(false);
+  const [isResetPasswordRoute, setIsResetPasswordRoute] = React.useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.location.pathname === RESET_PASSWORD_PATH;
+    } catch {
+      return false;
+    }
+  });
+  const [initialLoginScreen, setInitialLoginScreen] = React.useState<'login' | 'recuperar'>('login');
+  // Decide apenas na entrada e ao sair, sem interromper formulários ao girar a tela.
+  const preferMobileLogin = () =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(max-width: 767px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px)').matches;
+  const [showLogin, setShowLogin] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    if (window.location.pathname === LOGIN_PATH) return true;
+    return preferMobileLogin() && (!window.location.hash || window.location.hash === '#root');
+  });
+  React.useEffect(() => {
+    if (isResetPasswordRoute) {
+      document.title = 'Redefinir senha | Gabarita';
+      let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+      if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.appendChild(robots); }
+      robots.content = 'noindex, nofollow';
+      return;
+    }
+    const labels: Record<string,string> = {home:'Início',vestibulares:'Vestibulares',agenda:'Cronograma',sisu:'Simulador Sisu',treino:'Treino rápido',conquistas:'Conquistas',skillswipe:'Flashcards',spotify:'Música para estudar',gabaritos:'Gabaritos',redacao:'Correção de redação',conteudos:'Matérias',videos:'Videoaulas',chat:'VestBot',transcricao:'Transcrição de áudio',biblioteca:'Biblioteca',sobre:'Sobre',dashboard:'Meu painel',planos:'Planos',quiz:'Simulado',login:'Entrar',admin:'Administração'};
+    const screen = user ? (labels[activeTab] || 'Área do aluno') : showLogin ? 'Entrar' : '';
+    document.title = screen ? screen + ' | Gabarita' : 'Gabarita — Redação e simulados para o ENEM e vestibulares';
+    const desc = document.querySelector('meta[name="description"]');
+    desc?.setAttribute('content', user ? screen + ' no Gabarita. Acompanhe sua preparação para o vestibular.' : showLogin ? 'Entre no Gabarita para acessar seu cronograma, simulados e correções de redação.' : 'Treine redação para ENEM, Fuvest, Unicamp e Unesp, resolva simulados e acompanhe sua evolução no Gabarita.');
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.appendChild(robots); }
+    robots.content = window.location.pathname === '/' && !user ? 'index,follow' : 'noindex,follow';
+  }, [activeTab, user, showLogin, isResetPasswordRoute]);
   const [selectedPlanForCheckout, setSelectedPlanForCheckout] = React.useState<'mensal' | 'trimestral' | 'semestral' | 'anual'>('semestral');
   const [vestbotPrompt, setVestbotPrompt] = React.useState<string | null>(null);
   const [planInactiveNotice, setPlanInactiveNotice] = React.useState(false);
@@ -80,8 +117,10 @@ export default function App() {
 
   // Monitoramento básico de erros no cliente (sanitizado, sem vazar dados sensíveis)
   React.useEffect(() => {
+    if (isResetPasswordRoute) return;
     let lastSentAt = 0;
     const sendClientError = (message: string, source: string) => {
+      if (window.location.pathname === RESET_PASSWORD_PATH) return;
       const now = Date.now();
       if (now - lastSentAt < 4000) return;
       lastSentAt = now;
@@ -110,19 +149,31 @@ export default function App() {
       window.removeEventListener('error', onWinError);
       window.removeEventListener('unhandledrejection', onUnhandled);
     };
-  }, []);
+  }, [isResetPasswordRoute]);
 
   React.useEffect(() => {
     const handleAbrirPesquisa = () => setShowPesquisa(true);
+    const handleAbrirPrivacidade = () => setShowPrivacy(true);
+    const handleAbrirReembolso = () => setShowRefund(true);
     window.addEventListener('abrir-pesquisa', handleAbrirPesquisa);
-    return () => window.removeEventListener('abrir-pesquisa', handleAbrirPesquisa);
+    window.addEventListener('abrir-privacidade', handleAbrirPrivacidade);
+    window.addEventListener('abrir-reembolso', handleAbrirReembolso);
+    return () => {
+      window.removeEventListener('abrir-pesquisa', handleAbrirPesquisa);
+      window.removeEventListener('abrir-privacidade', handleAbrirPrivacidade);
+      window.removeEventListener('abrir-reembolso', handleAbrirReembolso);
+    };
   }, []);
 
   React.useEffect(() => {
     const handlePopState = () => {
-      if (window.location.pathname === '/sisu') {
+      const p = window.location.pathname;
+      setIsResetPasswordRoute(p === RESET_PASSWORD_PATH);
+      if (p === LOGIN_PATH) {
+        setShowLogin(true);
+      } else if (p === '/sisu') {
         setActiveTab('sisu');
-      } else if (window.location.pathname === '/treino') {
+      } else if (p === '/treino') {
         setActiveTab('treino');
       } else if (activeTab === 'sisu' || activeTab === 'treino') {
         setActiveTab('home');
@@ -133,6 +184,7 @@ export default function App() {
   }, [activeTab]);
 
   React.useEffect(() => {
+    if (isResetPasswordRoute) return;
     try {
       if (activeTab === 'sisu' && window.location.pathname !== '/sisu') {
         window.history.pushState({ tab: 'sisu' }, '', '/sisu');
@@ -146,9 +198,13 @@ export default function App() {
         window.history.pushState({ tab: activeTab }, '', '/');
       }
     } catch {}
-  }, [activeTab]);
+  }, [activeTab, isResetPasswordRoute]);
 
   React.useEffect(() => {
+    if (isResetPasswordRoute) {
+      setLoading(false);
+      return;
+    }
     async function testConnection() {
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
@@ -252,7 +308,7 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [isResetPasswordRoute]);
 
   // Verificar status do Onboarding e ouvir evento de abertura
   React.useEffect(() => {
@@ -304,7 +360,7 @@ export default function App() {
     setUser(null);
     setIsExclusiveAdmin(false);
     setTwoFactorConfigured(false);
-    setShowLogin(false);
+    setShowLogin(preferMobileLogin());
     setActiveTab('home');
   };
 
@@ -508,6 +564,24 @@ export default function App() {
     }
   };
 
+  if (isResetPasswordRoute) {
+    return (
+      <ErrorBoundary>
+        <ResetPasswordPage
+          onGoToLogin={(openRecovery = false) => {
+            setInitialLoginScreen(openRecovery ? 'recuperar' : 'login');
+            setIsResetPasswordRoute(false);
+            setShowLogin(true);
+            setUser(null);
+            try {
+              window.history.replaceState({}, '', LOGIN_PATH);
+            } catch {}
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <>
       {!isOnline && (
@@ -560,9 +634,20 @@ export default function App() {
             />
           ) : (
             <LoginScreen
-              onBackToLanding={() => setShowLogin(false)}
+              initialScreen={initialLoginScreen}
+              onBackToLanding={() => {
+                setInitialLoginScreen('login');
+                setShowLogin(false);
+                if (window.location.pathname === LOGIN_PATH) {
+                  window.history.replaceState({}, '', '/');
+                }
+              }}
               onLoginSuccess={(userObj, isNewUser) => {
+                setInitialLoginScreen('login');
                 setUser(userObj);
+                if (window.location.pathname === LOGIN_PATH) {
+                  window.history.replaceState({}, '', '/');
+                }
                 if (userObj?.isExclusiveAdmin) {
                   setIsExclusiveAdmin(true);
                   setTwoFactorConfigured(Boolean(userObj?.twoFactorConfigured));
@@ -691,6 +776,10 @@ export default function App() {
         isAuthenticated={Boolean(user)}
         onAccountDeleted={handleLogout}
         onLoggedOutAll={handleLogout}
+      />
+      <RefundPolicyModal
+        isOpen={showRefund}
+        onClose={() => setShowRefund(false)}
       />
       <FloatingSupport />
     </>

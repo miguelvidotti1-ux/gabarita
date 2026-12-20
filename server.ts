@@ -17,7 +17,7 @@ import { chatStore } from "./server/chatStore";
 import { onboardingStore, PERGUNTAS_ONBOARDING, MATERIAS, HORAS_MAP } from "./server/onboardingStore";
 import { boletimStore, ServicoBoletim, ServicoAnaliseNotas } from "./server/boletimStore";
 import multer from "multer";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { mercadoPagoRouter, PLANOS_PADRAO } from "./server/mercadoPagoRoutes";
 import { createSisuRouter } from "./server/routes/sisu";
 import { createTreinoRouter } from "./server/routes/treino";
@@ -84,6 +84,26 @@ async function startServer() {
     max: 30,
     keyPrefix: "auth",
     message: "Muitas tentativas de autenticação. Aguarde alguns minutos.",
+  });
+
+  const forgotPasswordIpLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    keyPrefix: "forgot_pw_ip",
+    message: "Muitas solicitações de recuperação. Aguarde alguns minutos e tente novamente.",
+  });
+
+  const forgotPasswordEmailLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 3,
+    keyPrefix: "forgot_pw_email",
+    keyFn: (req) => {
+      const raw = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      if (!raw) return getClientIp(req) || "anon";
+      // Armazena apenas o hash SHA-256 em memória, nunca o e-mail em texto puro na chave do limiter.
+      return createHash("sha256").update(raw).digest("hex");
+    },
+    message: "Aguarde alguns minutos antes de solicitar um novo link de recuperação.",
   });
 
   // ========== MULTER (upload de arquivos) — deve vir ANTES de qualquer rota ==========
@@ -1999,9 +2019,14 @@ Retorne exclusivamente um JSON com este formato:
     });
   });
 
-  app.post("/api/auth/forgot-password", authRateLimiter, async (req, res) => {
+  app.post("/api/auth/forgot-password", forgotPasswordIpLimiter, forgotPasswordEmailLimiter, async (req, res) => {
     const { email, turnstileToken } = req.body || {};
     const ip = getClientIp(req) || "desconhecido";
+    const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!cleanEmail || cleanEmail.length > 160 || !emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ error: "Digite um e-mail válido para receber o link de recuperação." });
+    }
     const turnstile = await verifyTurnstileToken(turnstileToken, ip);
     if (!turnstile.ok) {
       return res.status(403).json({ error: turnstile.reason });
@@ -2009,16 +2034,16 @@ Retorne exclusivamente um JSON com este formato:
     logSecurityEvent({
       level: "info",
       event: "auth_password_reset_requested",
-      actor: typeof email === "string" ? maskEmail(email) : "unknown",
+      actor: maskEmail(cleanEmail),
       ip,
       path: req.path,
       method: req.method,
       status: 200,
     });
-    // Resposta uniforme para nunca vazar se o e-mail existe ou não
+    // Resposta uniforme para nunca vazar se o e-mail existe ou qual provedor utiliza.
     return res.json({
       success: true,
-      message: "Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação de senha.",
+      message: "Se houver uma conta elegível vinculada a esse e-mail, você receberá as instruções para redefinir sua senha.",
     });
   });
 
@@ -2850,9 +2875,59 @@ Retorne APENAS um objeto JSON no formato:
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const validSpaRoutes = new Set([
+      "/", "/landing", "/login", "/redefinir-senha", "/app", "/redacao", "/simulador",
+      "/cronograma", "/materiais", "/sobre", "/sisu", "/treino",
+      "/quiz", "/planos", "/spotify", "/gabaritos", "/conteudos",
+      "/videos", "/admin", "/conquistas", "/skillswipe", "/transcricao",
+      "/biblioteca", "/dashboard"
+    ]);
+
     app.use(express.static(distPath));
+
     app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      const p = req.path;
+      const hasExtension = /\.[a-zA-Z0-9]+$/.test(p);
+      const isStaticAsset = p.startsWith('/assets') || p.startsWith('/icons') || p === '/favicon.ico' || p === '/robots.txt' || p === '/sitemap.xml' || p === '/manifest.json' || p === '/sw.js';
+
+      if (p === '/redefinir-senha') {
+        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        return res.sendFile(path.join(distPath, 'index.html'));
+      }
+
+      if (hasExtension || isStaticAsset || validSpaRoutes.has(p)) {
+        return res.sendFile(path.join(distPath, 'index.html'));
+      }
+
+      return res.status(404).send(`<!doctype html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Página não encontrada — Gabarita</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #07090E; color: #FAFAFA; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+    .card { max-width: 480px; padding: 40px; border-radius: 20px; background: #111827; border: 1px solid #1F2937; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+    h1 { font-size: 64px; margin: 0 0 12px; font-weight: 800; color: #3B82F6; }
+    h2 { font-size: 22px; margin: 0 0 12px; font-weight: 700; color: #FAFAFA; }
+    p { font-size: 14px; color: #9CA3AF; margin: 0 0 24px; line-height: 1.5; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #3B82F6; color: #FFFFFF; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 12px; text-decoration: none; transition: background 0.2s; }
+    .btn:hover { background: #2563EB; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>404</h1>
+    <h2>Página não encontrada</h2>
+    <p>A página que você tentou acessar não existe ou foi movida. Retorne à página inicial para continuar seus estudos.</p>
+    <a href="/" class="btn">Voltar para a Página Inicial</a>
+  </div>
+</body>
+</html>`);
     });
   }
 

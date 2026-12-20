@@ -19,6 +19,10 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({ onOpen
     } catch {
       setVisible(true);
     }
+
+    const handleOpenCookies = () => setVisible(true);
+    window.addEventListener('gabarita:abrir-cookies', handleOpenCookies);
+    return () => window.removeEventListener('gabarita:abrir-cookies', handleOpenCookies);
   }, []);
 
   const handleChoice = (choice: 'all' | 'essential') => {

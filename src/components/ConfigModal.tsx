@@ -5,6 +5,7 @@ import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { useTheme } from '../hooks/useTheme';
+import { evaluatePasswordPolicy, validatePasswordWithFirebase } from '../utils/passwordPolicy';
 
 interface ConfigModalProps {
   isOpen: boolean;
@@ -54,8 +55,13 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
       onToast('error', 'Informe sua senha atual para confirmação.');
       return;
     }
-    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-      onToast('error', 'A nova senha deve ter pelo menos 8 caracteres, com letras e números.');
+    const policy = evaluatePasswordPolicy(newPassword);
+    if (!policy.valid) {
+      onToast(
+        'error',
+        policy.errorMessage ||
+          'A nova senha deve ter no mínimo 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.'
+      );
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -65,6 +71,12 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
 
     setChangingPassword(true);
     try {
+      const fbPolicy = await validatePasswordWithFirebase(auth, newPassword);
+      if (!fbPolicy.valid) {
+        onToast('error', fbPolicy.message || 'A senha não atende à política de segurança.');
+        setChangingPassword(false);
+        return;
+      }
       const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
       await reauthenticateWithCredential(currentUser, credential);
       await updatePassword(currentUser, newPassword);
@@ -241,7 +253,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, onToa
                       type={showPasswords ? 'text' : 'password'}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Nova senha (mín. 8 caracteres, letras e números)"
+                      placeholder="Nova senha (mín. 8 caracteres, maiúsc., minúsc., número e especial)"
                       autoComplete="new-password"
                       className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-input,var(--bg-card))] text-xs text-[var(--text-main)] outline-none"
                     />

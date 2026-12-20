@@ -1281,6 +1281,17 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
         )}
       </AnimatePresence>
 
+      <div className="text-center pt-8 pb-4 text-xs text-[var(--text-muted)] space-y-2">
+        <p>Garantia de arrependimento em até 7 dias corridos conforme Art. 49 do CDC para compras digitais.</p>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('abrir-reembolso'))}
+          className="text-blue-400 hover:text-blue-300 underline font-semibold cursor-pointer"
+        >
+          Consultar Política de Reembolso
+        </button>
+      </div>
+
     </div>
   );
 };
