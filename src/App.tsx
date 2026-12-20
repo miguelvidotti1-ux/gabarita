@@ -67,7 +67,7 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = React.useState(false);
   const [showPesquisa, setShowPesquisa] = React.useState(false);
   const [showPrivacy, setShowPrivacy] = React.useState(false);
-  const [showLogin, setShowLogin] = React.useState(false);
+  const [showLogin, setShowLogin] = React.useState(() => new URLSearchParams(location.search).get('login') === '1');
   const [selectedPlanForCheckout, setSelectedPlanForCheckout] = React.useState<'mensal' | 'trimestral' | 'semestral' | 'anual'>('semestral');
   const [vestbotPrompt, setVestbotPrompt] = React.useState<string | null>(null);
   const [planInactiveNotice, setPlanInactiveNotice] = React.useState(false);
