@@ -283,11 +283,11 @@ export const securityHeadersMiddleware: RequestHandler = (req: Request, res: Res
 
   const cspDirectives = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://challenges.cloudflare.com https://sdk.scdn.co https://apis.google.com",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://challenges.cloudflare.com https://sdk.scdn.co https://apis.google.com https://www.gstatic.com https://*.firebaseapp.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
     "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net",
     "img-src 'self' data: blob: https:",
-    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.mercadopago.com https://api.spotify.com https://accounts.spotify.com https://lrclib.net https://challenges.cloudflare.com https://www.google-analytics.com https://region1.google-analytics.com wss://*.firebaseio.com wss://*.run.app",
+    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://www.gstatic.com https://accounts.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.mercadopago.com https://api.spotify.com https://accounts.spotify.com https://lrclib.net https://challenges.cloudflare.com https://www.google-analytics.com https://region1.google-analytics.com wss://*.firebaseio.com wss://*.run.app",
     "frame-src 'self' https://open.spotify.com https://*.firebaseapp.com https://accounts.google.com https://challenges.cloudflare.com https://www.mercadopago.com.br https://*.mercadopago.com",
     "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.run.app",
     "object-src 'none'",
@@ -305,7 +305,12 @@ export function isOriginAllowed(origin: string, hostHeader?: string): boolean {
     const parsed = new URL(origin);
     if (hostHeader && parsed.host === hostHeader) return true;
     if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") return true;
-    if (parsed.protocol === "https:" && (parsed.hostname.endsWith(".run.app") || parsed.hostname === "aistudio.google.com")) {
+    if (
+      parsed.protocol === "https:" &&
+      (parsed.hostname.endsWith(".run.app") ||
+        parsed.hostname === "aistudio.google.com" ||
+        parsed.hostname === "gabarita.ai.studio")
+    ) {
       return true;
     }
     const appUrl = (process.env.APP_URL || "").trim();

@@ -8,7 +8,7 @@ import './index.css';
 if (typeof window !== 'undefined' && 'caches' in window) {
   caches.keys().then((keys) => {
     keys.forEach((key) => {
-      if (key !== 'gabarita-v1' && (key.includes('study-app-cache') || key.includes('v1'))) {
+      if (key !== 'gabarita-v2' && (key.includes('study-app-cache') || key.includes('v1'))) {
         caches.delete(key).then(() => {
           console.log('[Cache Cleanup] Removido cache antigo:', key);
         });

@@ -446,7 +446,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-3 sm:p-6 lg:p-8 font-sans transition-colors duration-200 relative">
+    <div className="w-full bg-[var(--bg-main)] text-[var(--text-main)] flex flex-col items-center justify-start py-1 sm:py-4 lg:py-6 font-sans transition-colors duration-200 relative overflow-x-clip">
       
       {/* Glow aura background accents */}
       <div className="absolute top-0 right-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none -mt-20" />
@@ -457,15 +457,15 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25 }}
-        className="w-full max-w-5xl rounded-3xl border border-[var(--border-light)] bg-[var(--bg-card)] shadow-2xl overflow-hidden transition-all relative z-10"
+        className="w-full max-w-5xl rounded-2xl sm:rounded-3xl border border-[var(--border-light)] bg-[var(--bg-card)] shadow-2xl overflow-hidden transition-all relative z-10"
       >
         
         {/* HEADER SECTION */}
-        <div className="px-6 py-7 sm:px-10 sm:py-8 border-b border-[var(--border-light)] bg-gradient-to-r from-blue-950/20 via-transparent to-transparent">
+        <div className="px-5 py-6 sm:px-10 sm:py-8 border-b border-[var(--border-light)] bg-gradient-to-r from-blue-950/20 via-transparent to-transparent">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 border border-amber-500/25 rounded-full text-xs font-semibold text-amber-400">
-                <Crown size={14} className="text-amber-400" />
+                <Crown size={14} className="text-amber-400 shrink-0" />
                 <span>Gestão de Assinatura Gabarita</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-main)] tracking-tight">
@@ -499,7 +499,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
 
         {/* OVERVIEW SCREEN */}
         {screen === 'overview' && (
-          <div className="p-6 sm:p-10 space-y-10">
+          <div className="p-4 sm:p-8 lg:p-10 space-y-8 sm:space-y-10">
 
             {/* SEU PLANO ATUAL CARD */}
             <div>
@@ -1126,7 +1126,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
             </div>
 
             {/* SECURITY ASSURANCE */}
-            <div className="flex items-center justify-center gap-3 text-[11px] text-[var(--text-muted)] pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-[var(--text-muted)] pt-1">
               <div className="flex items-center gap-1">
                 <Lock size={12} className="text-emerald-400" />
                 <span>Criptografia 256-bit</span>
@@ -1281,7 +1281,7 @@ export const PlanSelection: React.FC<PlanSelectionProps> = ({
         )}
       </AnimatePresence>
 
-      <div className="text-center pt-8 pb-4 text-xs text-[var(--text-muted)] space-y-2">
+      <div className="w-full max-w-5xl text-center pt-6 pb-4 px-4 text-xs text-[var(--text-muted)] space-y-2 relative z-10">
         <p>Garantia de arrependimento em até 7 dias corridos conforme Art. 49 do CDC para compras digitais.</p>
         <button
           type="button"

@@ -266,11 +266,18 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="relative z-20 w-full max-w-[460px] rounded-2xl bg-[var(--bg-card)]/95 border border-[var(--border-light)] shadow-[0_20px_60px_-18px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_70px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl p-6 sm:p-8"
+          className="relative z-20 w-full max-w-[468px] rounded-2xl bg-[var(--bg-card)]/95 border border-[var(--border-light)] shadow-[0_24px_70px_-20px_rgba(15,23,42,0.24)] dark:shadow-[0_28px_80px_-20px_rgba(0,0,0,0.85)] backdrop-blur-xl overflow-hidden"
         >
+          {/* Faixa superior de destaque fiel à identidade Gabarita */}
+          <div
+            aria-hidden="true"
+            className="h-1 w-full bg-gradient-to-r from-[#1E3A8A] via-blue-500 to-sky-400"
+          />
+
+          <div className="p-6 sm:p-8">
           {/* Logotipo oficial Gabarita */}
           <div className="flex items-center justify-center gap-3 mb-7">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#1E293B] to-[#0A0E17] border border-blue-500/30 shadow-[0_0_22px_rgba(59,130,246,0.28)] flex items-center justify-center p-2.5 shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#1E293B] to-[#0A0E17] border border-blue-500/35 shadow-[0_0_24px_rgba(59,130,246,0.32)] flex items-center justify-center p-2.5 shrink-0">
               <VestibularPro3DMark className="w-full h-full" />
             </div>
             <div className="text-left">
@@ -375,13 +382,13 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
                     </div>
 
                     {/* Medidor animado de força */}
-                    <div className="mt-3 space-y-2" aria-live="polite">
+                    <div className="mt-3 p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-light)] space-y-2.5" aria-live="polite">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium text-[var(--text-muted)]">
                           Força da senha
                         </span>
                         <span
-                          className="font-semibold transition-colors"
+                          className="font-bold transition-colors"
                           style={{
                             color: newPassword.length > 0 ? policy.strengthColor : 'var(--text-label)',
                           }}
@@ -402,24 +409,24 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
                       </div>
 
                       {/* Checklist dinâmico dos requisitos */}
-                      <ul className="pt-1 space-y-1.5" aria-label="Requisitos da senha">
+                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5" aria-label="Requisitos da senha">
                         {policy.rules.map((rule) => (
                           <li
                             key={rule.id}
-                            className={`flex items-center gap-2 text-xs transition-colors ${
+                            className={`flex items-center gap-1.5 text-[11px] transition-colors ${
                               rule.met
                                 ? 'text-emerald-600 dark:text-emerald-400 font-medium'
                                 : 'text-[var(--text-muted)]'
                             }`}
                           >
                             <span
-                              className={`w-4 h-4 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
+                              className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
                                 rule.met
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
                                   : 'bg-transparent border-[var(--border-color)]'
                               }`}
                             >
-                              {rule.met && <Check size={10} strokeWidth={3} />}
+                              {rule.met && <Check size={9} strokeWidth={3} />}
                             </span>
                             <span>{rule.label}</span>
                           </li>
@@ -428,13 +435,13 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
                     </div>
                   </div>
 
-                  {/* Confirmar nova senha */}
+                  {/* Repetir nova senha */}
                   <div>
                     <label
                       htmlFor="confirm-password"
                       className="block text-xs font-bold text-[var(--text-main)] mb-1.5 uppercase tracking-wider"
                     >
-                      Confirmar nova senha
+                      Repetir nova senha
                     </label>
                     <div className="relative">
                       <ShieldCheck
@@ -620,6 +627,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onGoToLogi
               </motion.section>
             )}
           </AnimatePresence>
+          </div>
         </motion.main>
       </div>
     </MotionConfig>

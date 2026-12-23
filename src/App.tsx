@@ -5,8 +5,8 @@
 
 import * as React from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
-import { auth, db, syncUserProfileToFirestore } from './firebase';
-import { doc, getDocFromServer } from 'firebase/firestore';
+import { auth, checkFirestoreRestReachable, db, syncUserProfileToFirestore } from './firebase';
+import { doc, enableNetwork, getDocFromServer } from 'firebase/firestore';
 import { Vestibular } from './types';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
@@ -206,11 +206,40 @@ export default function App() {
       return;
     }
     async function testConnection() {
+      const win = window as Window & { __gabaritaFsCheckStarted?: boolean };
+      if (win.__gabaritaFsCheckStarted) return;
+      win.__gabaritaFsCheckStarted = true;
+
+      const isTransientOffline = (err: unknown) => {
+        if (!(err instanceof Error)) return false;
+        const msg = err.message.toLowerCase();
+        const code = String((err as { code?: unknown }).code || '').toLowerCase();
+        return msg.includes('the client is offline') || code === 'unavailable';
+      };
+
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
       } catch (error) {
-        if (error instanceof Error && error.message.includes('the client is offline')) {
-          console.error("Please check your Firebase configuration. Client is offline.");
+        if (!isTransientOffline(error)) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+        // Re-enable network and wait briefly before retrying once
+        await enableNetwork(db).catch(() => {});
+        await new Promise((resolve) => window.setTimeout(resolve, 3500));
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+        } catch (retryError) {
+          if (
+            isTransientOffline(retryError) &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false)
+          ) {
+            const restReachable = await checkFirestoreRestReachable();
+            if (restReachable) {
+              console.warn('Conexão em tempo real do Firestore oscilou; banco acessível normalmente.');
+            } else {
+              console.error('Please check your Firebase configuration. Client is offline.');
+            }
+          }
         }
       }
     }
@@ -234,7 +263,20 @@ export default function App() {
           let adminAllowed = false;
           let twoFaEnabled = false;
           try {
-            const meRes = await authFetch('/api/auth/me');
+            let meRes = await authFetch('/api/auth/me');
+            if (meRes.status === 401) {
+              try {
+                const freshToken = await currentUser.getIdToken(true);
+                if (freshToken) {
+                  meRes = await fetch('/api/auth/me', {
+                    headers: { Authorization: `Bearer ${freshToken}` },
+                    credentials: 'include',
+                  });
+                }
+              } catch {
+                // Keep original 401 status
+              }
+            }
             if (meRes.status === 401) {
               // Token revogado globalmente ou bloqueado no servidor
               await signOut(auth).catch(() => {});

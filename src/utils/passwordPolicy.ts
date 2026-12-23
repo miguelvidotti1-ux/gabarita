@@ -1,4 +1,9 @@
-import { validatePassword, type Auth, type ActionCodeSettings } from 'firebase/auth';
+import {
+  sendPasswordResetEmail,
+  validatePassword,
+  type Auth,
+  type ActionCodeSettings,
+} from 'firebase/auth';
 
 export const RESET_PASSWORD_PATH = '/redefinir-senha';
 export const LOGIN_PATH = '/login';
@@ -150,6 +155,55 @@ export function buildPasswordResetActionCodeSettings(): ActionCodeSettings {
     url: `${safeOrigin}${LOGIN_PATH}`,
     handleCodeInApp: false,
   };
+}
+
+const CONTINUE_URI_ERROR_CODES = new Set([
+  'auth/unauthorized-continue-uri',
+  'auth/invalid-continue-uri',
+  'auth/missing-continue-uri',
+  'auth/unauthorized-domain',
+]);
+
+const SILENT_ENUMERATION_ERROR_CODES = new Set([
+  'auth/user-not-found',
+  'auth/user-disabled',
+]);
+
+/**
+ * Envia o link real de redefinição via Firebase Auth em PT-BR com fallback automático
+ * caso o domínio de retorno (continueUrl) não esteja autorizado (ex.: localhost/novo preview),
+ * e oculta erros que poderiam revelar se uma conta existe ou está desativada.
+ */
+export async function sendPasswordResetSafely(
+  authInstance: Auth,
+  rawEmail: string
+): Promise<void> {
+  const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+  try {
+    await sendPasswordResetEmail(
+      authInstance,
+      cleanEmail,
+      buildPasswordResetActionCodeSettings()
+    );
+  } catch (err: unknown) {
+    const code = String((err as { code?: string })?.code || '');
+    if (SILENT_ENUMERATION_ERROR_CODES.has(code)) {
+      return;
+    }
+    if (CONTINUE_URI_ERROR_CODES.has(code)) {
+      try {
+        await sendPasswordResetEmail(authInstance, cleanEmail);
+        return;
+      } catch (fallbackErr: unknown) {
+        const fallbackCode = String((fallbackErr as { code?: string })?.code || '');
+        if (SILENT_ENUMERATION_ERROR_CODES.has(fallbackCode)) {
+          return;
+        }
+        throw fallbackErr;
+      }
+    }
+    throw err;
+  }
 }
 
 /**

@@ -18,6 +18,8 @@ import LigacoesQuimicasMindMap from './LigacoesQuimicasMindMap';
 interface ChemistryVideoModalProps {
   onClose: () => void;
   onCompleted?: () => void;
+  videoSrc?: string;
+  poster?: string;
 }
 
 interface Slide {
@@ -32,12 +34,25 @@ interface Slide {
   renderVisual: () => React.ReactNode;
 }
 
-export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryVideoModalProps) {
+export default function ChemistryVideoModal({
+  onClose,
+  onCompleted,
+  videoSrc,
+  poster,
+}: ChemistryVideoModalProps) {
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(!videoSrc);
   const [isMuted, setIsMuted] = useState(false);
   const [progress, setProgress] = useState(0);
   const [showMindMap, setShowMindMap] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   // Slides structure based on the user's video "As Ligações Químicas"
   const slides: Slide[] = [
@@ -307,8 +322,9 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
 
   const currentSlide = slides[currentSlideIndex];
 
-  // Auto-advance progress and slides when playing
+  // Auto-advance progress and slides when using the slide fallback
   useEffect(() => {
+    if (videoSrc) return;
     let interval: any;
     if (isPlaying) {
       interval = setInterval(() => {
@@ -330,7 +346,7 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
     }
 
     return () => clearInterval(interval);
-  }, [isPlaying, currentSlideIndex, slides.length, onCompleted]);
+  }, [videoSrc, isPlaying, currentSlideIndex, slides.length, onCompleted]);
 
   const handleNext = () => {
     if (currentSlideIndex < slides.length - 1) {
@@ -353,38 +369,54 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="chemistry-video-modal-title"
+    >
       <div className="relative w-full max-w-4xl bg-[#0B0F19] text-white rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
         {/* TOP BAR */}
-        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-white/10 bg-[#0e1422]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-sky-400 flex items-center justify-center shadow-md">
+        <div className="flex items-center justify-between gap-3 p-4 sm:p-5 border-b border-white/10 bg-[#0e1422]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-sky-400 flex items-center justify-center shadow-md shrink-0">
               <BookOpen size={20} className="text-white" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30">
                   Vídeo-Aula Química
                 </span>
                 <span className="text-xs text-slate-400 hidden sm:inline">•</span>
-                <span className="text-xs text-slate-400 hidden sm:inline">{currentSlide.topic}</span>
+                <span className="text-xs text-slate-400 hidden sm:inline">
+                  {videoSrc ? '04:30' : currentSlide.topic}
+                </span>
               </div>
-              <h2 className="text-base sm:text-lg font-black text-white leading-tight">
-                As Ligações Químicas: Iônica, Covalente e Metálica
+              <h2
+                id="chemistry-video-modal-title"
+                className="text-base sm:text-lg font-black text-white leading-tight truncate"
+              >
+                Ligações Químicas
               </h2>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setShowMindMap(!showMindMap)}
               className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <span>{showMindMap ? 'Ver Vídeo' : 'Simulador / Mapa'}</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
               className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+              aria-label="Fechar vídeo-aula"
               title="Fechar"
             >
               <X size={20} />
@@ -393,11 +425,38 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
         </div>
 
         {/* MAIN STAGE CONTENT */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-between min-h-[380px]">
+        <div className={`flex-1 overflow-y-auto flex flex-col justify-between ${videoSrc && !showMindMap ? 'p-4 sm:p-6 gap-4' : 'p-4 sm:p-6 min-h-[380px]'}`}>
           {showMindMap ? (
             <div className="py-2">
               <LigacoesQuimicasMindMap />
             </div>
+          ) : videoSrc ? (
+            <>
+              <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-xl">
+                <video
+                  src={videoSrc}
+                  poster={poster}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  onEnded={() => {
+                    if (onCompleted) onCompleted();
+                  }}
+                  className="w-full h-full object-contain bg-black"
+                >
+                  Seu navegador não suporta a reprodução de vídeo HTML5.
+                </video>
+              </div>
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2">
+                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                  Camada de valência, Teoria do Octeto (Lewis/Kossel) e exceções, ligações iônica, covalente e metálica, polaridade, forças intermoleculares e exercícios resolvidos (NaCl, H₂O, Fe, CO₂, SF₆, NH₄⁺ e AlCl₃).
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Dica: use o botão &ldquo;Simulador / Mapa&rdquo; no topo para revisar o resumo visual da aula.
+                </p>
+              </div>
+            </>
           ) : (
             <>
               {/* CURRENT SLIDE HEADER */}
@@ -436,7 +495,8 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
           )}
         </div>
 
-        {/* BOTTOM CONTROLS & TIMELINE TRACK */}
+        {/* BOTTOM CONTROLS & TIMELINE TRACK (slide fallback only) */}
+        {(!videoSrc || showMindMap) && !showMindMap && (
         <div className="p-4 sm:p-5 border-t border-white/10 bg-[#0e1422] space-y-3">
           {/* Progress bar per slide */}
           <div className="grid grid-cols-8 gap-1.5 w-full">
@@ -517,6 +577,7 @@ export default function ChemistryVideoModal({ onClose, onCompleted }: ChemistryV
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

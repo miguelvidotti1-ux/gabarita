@@ -24,6 +24,7 @@ import {
   evaluatePasswordPolicy,
   isValidEmailFormat,
   sanitizeInternalRedirectPath,
+  sendPasswordResetSafely,
   validatePasswordWithFirebase,
 } from '../utils/passwordPolicy';
 import {
@@ -270,5 +271,47 @@ describe('Password Recovery & Reset Policy', () => {
     await expect(
       mockConfirmPasswordReset(fakeAuth, 'valid_code_123456', 'OutraSenha@2026')
     ).rejects.toMatchObject({ code: 'auth/invalid-action-code' });
+  });
+
+  it('falls back to default Firebase reset email when continueUrl domain is unauthorized', async () => {
+    const fakeAuth = {} as any;
+    const settings = buildPasswordResetActionCodeSettings();
+
+    // First attempt with continueUrl fails with unauthorized-continue-uri -> retries without settings
+    mockSendPasswordResetEmail
+      .mockRejectedValueOnce({ code: 'auth/unauthorized-continue-uri' })
+      .mockResolvedValueOnce(undefined);
+
+    await expect(
+      sendPasswordResetSafely(fakeAuth, '  Aluno@Example.com  ')
+    ).resolves.toBeUndefined();
+    expect(mockSendPasswordResetEmail).toHaveBeenNthCalledWith(
+      1,
+      fakeAuth,
+      'aluno@example.com',
+      settings
+    );
+    expect(mockSendPasswordResetEmail).toHaveBeenNthCalledWith(
+      2,
+      fakeAuth,
+      'aluno@example.com'
+    );
+
+    // Anti-enumeration: user-not-found and user-disabled resolve silently
+    mockSendPasswordResetEmail.mockRejectedValueOnce({ code: 'auth/user-not-found' });
+    await expect(
+      sendPasswordResetSafely(fakeAuth, 'inexistente@example.com')
+    ).resolves.toBeUndefined();
+
+    mockSendPasswordResetEmail.mockRejectedValueOnce({ code: 'auth/user-disabled' });
+    await expect(
+      sendPasswordResetSafely(fakeAuth, 'desativado@example.com')
+    ).resolves.toBeUndefined();
+
+    // Operational errors propagate so UI shows clear feedback
+    mockSendPasswordResetEmail.mockRejectedValueOnce({ code: 'auth/too-many-requests' });
+    await expect(
+      sendPasswordResetSafely(fakeAuth, 'aluno@example.com')
+    ).rejects.toMatchObject({ code: 'auth/too-many-requests' });
   });
 });

@@ -1,4 +1,4 @@
-const CACHE = 'gabarita-v1';
+const CACHE = 'gabarita-v2';
 const ASSETS = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (e) => {
@@ -17,12 +17,15 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/__/')) return;
   if (url.searchParams.has('oobCode') || url.pathname.startsWith('/redefinir-senha')) return;
+  if (e.request.headers.has('range') || /\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return;
   if (e.request.method !== 'GET' || !url.protocol.startsWith('http') || url.pathname.startsWith('/api/')) return; // nunca cacheia chamadas da API
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok && res.type !== 'opaque') {
+        if (res.status === 200 && res.type !== 'opaque') {
           const copia = res.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copia));
         }

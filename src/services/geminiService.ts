@@ -18,7 +18,7 @@ export interface SubjectConfig {
 }
 
 export async function generateQuestions(
-  vestibular: Vestibular,
+  vestibular: Vestibular | Vestibular[],
   subjects: Record<string, SubjectConfig>
 ): Promise<Question[]> {
   const vestibularStyles: Record<Vestibular, string> = {
@@ -38,22 +38,35 @@ export async function generateQuestions(
     [Vestibular.IME]: "Foque em questões de altíssimo nível em matemática, física e química, com grande profundidade analítica, rigor demonstrativo e cálculos avançados típicos do Concurso de Admissão ao IME."
   };
 
+  const selectedVestibulares = Array.isArray(vestibular)
+    ? (vestibular.length > 0 ? Array.from(new Set(vestibular)) : [Vestibular.ENEM])
+    : [vestibular];
+  const vestibularLabel = selectedVestibulares.join(', ');
+  const combinedStyle = selectedVestibulares.length === 1
+    ? (vestibularStyles[selectedVestibulares[0]] || "Padrão de vestibular brasileiro.")
+    : selectedVestibulares
+        .slice(0, 6)
+        .map((v) => `${v}: ${vestibularStyles[v] || "Padrão da banca."}`)
+        .join(" ");
+
   const subjectEntries = Object.entries(subjects);
   if (subjectEntries.length > 1) {
     const results = await Promise.all(subjectEntries.map(([subject, config]) => 
-      generateQuestionsInternal(vestibular, vestibularStyles[vestibular], { [subject]: config })
+      generateQuestionsInternal(vestibularLabel, combinedStyle, { [subject]: config }, selectedVestibulares)
     ));
     return results.flat();
   }
 
-  return generateQuestionsInternal(vestibular, vestibularStyles[vestibular], subjects);
+  return generateQuestionsInternal(vestibularLabel, combinedStyle, subjects, selectedVestibulares);
 }
 
 async function generateQuestionsInternal(
   vestibular: string,
   style: string,
-  subjects: Record<string, SubjectConfig>
+  subjects: Record<string, SubjectConfig>,
+  vestibulares: string[]
 ): Promise<Question[]> {
+  const totalCount = Object.values(subjects).reduce((sum, cfg) => sum + (Number(cfg.count) || 0), 0);
   const subjectPrompt = Object.entries(subjects).map(([subject, config]) => 
      `${subject}${config.topics && config.topics.length > 0 ? ` (Tópicos específicos: ${config.topics.join(", ")})` : ""}: ${config.count} questões, dificuldade ${config.difficulty}`
   ).join(", ");
@@ -61,7 +74,13 @@ async function generateQuestionsInternal(
   const res = await authFetch('/api/gemini/questions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ vestibular, style, subjectPrompt }),
+    body: JSON.stringify({
+      vestibular,
+      vestibulares,
+      count: totalCount > 0 ? totalCount : undefined,
+      style,
+      subjectPrompt,
+    }),
   });
 
   if (!res.ok) {

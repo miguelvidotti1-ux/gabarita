@@ -16,6 +16,7 @@ import {
   isValidTurnstileKey,
   revokeAllUserSessions,
   revokeTokenJti,
+  securityHeadersMiddleware,
   validateImageBuffer,
   validatePasswordStrength,
   validateUploadBuffer,
@@ -23,6 +24,7 @@ import {
   verifySessionToken,
   verifyTotpCode,
 } from "../../server/securityMiddleware";
+import { extractFirebaseUserEmail, mapGoogleAuthError } from "../utils/authErrors";
 import {
   resolveAuthoritativePlan,
   verifyMercadoPagoWebhookSignature,
@@ -215,8 +217,44 @@ describe("Security Controls Verification", () => {
   it("permits trusted origins and blocks untrusted cross-origin requests", () => {
     expect(isOriginAllowed("http://localhost:3000", "localhost:3000")).toBe(true);
     expect(isOriginAllowed("https://ais-dev-example.us-east1.run.app")).toBe(true);
+    expect(isOriginAllowed("https://gabarita.ai.studio")).toBe(true);
     expect(isOriginAllowed("https://evil-attacker.example.com", "localhost:3000")).toBe(false);
     expect(isOriginAllowed("http://ais-dev-example.us-east1.run.app")).toBe(false);
+    expect(isOriginAllowed("http://gabarita.ai.studio")).toBe(false);
+  });
+
+  it("allows required Firebase/Google Auth origins in CSP and maps Google Sign-In errors to PT-BR", () => {
+    const req = makeMockReq({ path: "/login", method: "GET" });
+    const mockRes = makeMockRes();
+    let nextCalled = false;
+    securityHeadersMiddleware(req, mockRes.res, () => {
+      nextCalled = true;
+    });
+    expect(nextCalled).toBe(true);
+    const csp = mockRes.headers["Content-Security-Policy"] || "";
+    expect(mockRes.headers["Cross-Origin-Opener-Policy"]).toBe("same-origin-allow-popups");
+    expect(csp).toContain("https://www.gstatic.com");
+    expect(csp).toContain("https://*.firebaseapp.com");
+    expect(csp).toContain("https://accounts.google.com");
+
+    expect(extractFirebaseUserEmail({ email: null, providerData: [{ email: "aluno@gmail.com" }] })).toBe(
+      "aluno@gmail.com"
+    );
+    expect(extractFirebaseUserEmail({ email: "  direto@gmail.com  ", providerData: [] })).toBe(
+      "direto@gmail.com"
+    );
+    expect(extractFirebaseUserEmail(null)).toBe("");
+
+    expect(mapGoogleAuthError({ code: "auth/cancelled-popup-request" }).silent).toBe(true);
+    expect(mapGoogleAuthError({ code: "auth/popup-blocked" }).message).toContain("pop-ups");
+    expect(mapGoogleAuthError({ code: "auth/unauthorized-domain" }).message).toContain("domínio");
+    expect(mapGoogleAuthError({ code: "auth/operation-not-allowed" }).message).toContain("indisponível");
+    expect(
+      mapGoogleAuthError({ code: "auth/account-exists-with-different-credential" }).message
+    ).toContain("outro método");
+    expect(mapGoogleAuthError({ message: "Firebase: Error (auth/unknown)." }).message).not.toContain(
+      "Firebase:"
+    );
   });
 
   it("validates uploaded files by magic bytes and rejects spoofed executables or SVG/HTML scripts", () => {

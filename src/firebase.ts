@@ -3,7 +3,10 @@ import { getAuth, User } from 'firebase/auth';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import {
   getFirestore,
-  enableIndexedDbPersistence,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   setLogLevel,
   doc,
   getDoc,
@@ -15,8 +18,65 @@ import firebaseConfig from '../firebase-applet-config.json';
 setLogLevel('error');
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreDb() {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  const isBrowser = typeof window !== 'undefined';
+  const hasIndexedDb = isBrowser && 'indexedDB' in window;
+  try {
+    return initializeFirestore(
+      app,
+      {
+        ...(isBrowser ? { experimentalForceLongPolling: true } : {}),
+        localCache: hasIndexedDb
+          ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+          : memoryLocalCache(),
+      },
+      databaseId
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          ...(isBrowser ? { experimentalForceLongPolling: true } : {}),
+          localCache: memoryLocalCache(),
+        },
+        databaseId
+      );
+    } catch {
+      return getFirestore(app, databaseId);
+    }
+  }
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
+auth.languageCode = 'pt-BR';
+
+export async function checkFirestoreRestReachable(): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const resp = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    // Both 200 (doc exists) and 404 (doc missing, rules allowed get) confirm DB & config are reachable.
+    return resp.status === 200 || resp.status === 404;
+  } catch {
+    return false;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
 
 // Optional Firebase App Check when reCAPTCHA site key is explicitly configured
 if (typeof window !== 'undefined') {
@@ -36,17 +96,6 @@ if (typeof window !== 'undefined') {
       console.warn('App Check não pôde ser inicializado neste ambiente:', err);
     }
   }
-}
-
-// Ativa o cache offline do Firestore
-if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-      console.warn('Persistência offline já ativa em outra aba.');
-    } else if (err.code === 'unimplemented') {
-      console.warn('Navegador não suporta persistência offline.');
-    }
-  });
 }
 
 export interface UserProfileSyncOptions {

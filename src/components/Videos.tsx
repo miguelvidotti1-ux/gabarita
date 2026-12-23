@@ -5,17 +5,62 @@ import { auth } from '../firebase';
 import { achievementService } from '../services/achievementService';
 import { missionEngine } from '../services/missionService';
 import ChemistryVideoModal from './ChemistryVideoModal';
+import LocalVideoModal from './LocalVideoModal';
 
-const VIDEOS = [
+interface VideoItem {
+  title: string;
+  materia: string;
+  vestibular: string;
+  thumbnail: string;
+  duracao: string;
+  videoSrc?: string;
+  isInteractive?: boolean;
+  badge?: string;
+  descricao?: string;
+  url?: string;
+}
+
+const VIDEOS: VideoItem[] = [
   { 
     title: "Ligações Químicas", 
     materia: "Química", 
     vestibular: "ENEM", 
-    thumbnail: "https://images.unsplash.com/photo-1532187863486-abf9dbad1b69?w=800&auto=format&fit=crop", 
-    duracao: "01:38",
+    thumbnail: "/assets/ligacoes-quimicas-thumb.jpg", 
+    videoSrc: "/assets/aistudio/Ligacoes_Quimicas_Voz_Miguel__2__0d7b6b12.mp4",
+    duracao: "04:30",
     isInteractive: true,
     badge: "Nova Vídeo-Aula",
-    descricao: "Regra do Octeto, Ligação Iônica, Covalente, Dativa, Metálica e Exceções (Be e Boro)."
+    descricao: "Camada de valência, Teoria do Octeto e exceções, ligações iônica, covalente e metálica, polaridade e exercícios resolvidos."
+  },
+  { 
+    title: "Média, Moda e Mediana", 
+    materia: "Matemática", 
+    vestibular: "ENEM", 
+    thumbnail: "/assets/estatistica-thumb.jpg", 
+    videoSrc: "/assets/aistudio/Estatistica_Voz_Miguel_222c078a.mp4",
+    duracao: "04:00",
+    badge: "Nova Vídeo-Aula",
+    descricao: "Medidas de tendência central, rol, unimodal, bimodal e amodal, macetes de vestibular e exercício resolvido."
+  },
+  { 
+    title: "Brasil Colônia", 
+    materia: "História", 
+    vestibular: "ENEM", 
+    thumbnail: "/assets/brasil-colonia-thumb.jpg", 
+    videoSrc: "/assets/aistudio/Brasil_Colonia_Voz_Miguel_d11036c4.mp4",
+    duracao: "08:00",
+    badge: "Nova Vídeo-Aula",
+    descricao: "Estrutura colonial (1500–1822), plantation, pacto colonial, política, sociedade e Igreja, macetes de vestibular e questão comentada de Antonil."
+  },
+  { 
+    title: "Funções (1° e 2° grau)", 
+    materia: "Matemática", 
+    vestibular: "ENEM", 
+    thumbnail: "/assets/funcoes-thumb.jpg", 
+    videoSrc: "/assets/aistudio/Funcoes_1_e_2_Grau_Voz_Miguel__1__a87a76d6.mp4",
+    duracao: "07:50",
+    badge: "Nova Vídeo-Aula",
+    descricao: "Coeficientes, inclinação, interceptos, parábola, discriminante, vértice, soma e produto e duas questões resolvidas."
   },
   { title: "Introdução à Química Geral", materia: "Química", vestibular: "ENEM", thumbnail: "https://images.unsplash.com/photo-1603126857599-f6e157fa2fe6?w=800&auto=format&fit=crop", duracao: "12:10" },
   { title: "Leis de Newton na Prática", materia: "Física", vestibular: "ENEM", thumbnail: "https://images.unsplash.com/photo-1636466484362-ad1388d21cf7?w=800&auto=format&fit=crop", duracao: "16:25" },
@@ -33,21 +78,33 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
   const [materiaFilter, setMateriaFilter] = useState('all');
   const [vestibularFilter, setVestibularFilter] = useState('all');
   const [showChemistryModal, setShowChemistryModal] = useState(false);
+  const [activeLocalVideo, setActiveLocalVideo] = useState<VideoItem | null>(null);
 
-  const handleVideoClick = (video: any) => {
+  const trackVideoWatch = (materia: string) => {
+    try {
+      missionEngine.getMissionsForToday().forEach(m => {
+        if (m.type === 'watch' && (m.topic === materia || m.topic === 'review')) {
+          missionEngine.updateProgress(m.id, 1);
+        }
+      });
+    } catch (err) {
+      console.error(err);
+    }
+    if (auth.currentUser) {
+      achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
+    }
+  };
+
+  const handleVideoClick = (video: VideoItem) => {
     if (video.isInteractive) {
       setShowChemistryModal(true);
-      // Track mission watch
-      try {
-        missionEngine.getMissionsForToday().forEach(m => {
-          if (m.type === 'watch' && (m.topic === 'Química' || m.topic === 'review')) {
-            missionEngine.updateProgress(m.id, 1);
-          }
-        });
-      } catch (err) {}
-      if (auth.currentUser) {
-        achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
-      }
+      trackVideoWatch(video.materia);
+      return;
+    }
+
+    if (video.videoSrc) {
+      setActiveLocalVideo(video);
+      trackVideoWatch(video.materia);
       return;
     }
 
@@ -228,7 +285,27 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
 
       {showChemistryModal && (
         <ChemistryVideoModal
+          videoSrc={VIDEOS[0].videoSrc}
+          poster={VIDEOS[0].thumbnail}
           onClose={() => setShowChemistryModal(false)}
+          onCompleted={() => {
+            if (auth.currentUser) {
+              achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
+            }
+          }}
+        />
+      )}
+
+      {activeLocalVideo && activeLocalVideo.videoSrc && (
+        <LocalVideoModal
+          title={activeLocalVideo.title}
+          materia={activeLocalVideo.materia}
+          vestibular={activeLocalVideo.vestibular}
+          duracao={activeLocalVideo.duracao}
+          descricao={activeLocalVideo.descricao}
+          videoSrc={activeLocalVideo.videoSrc}
+          poster={activeLocalVideo.thumbnail}
+          onClose={() => setActiveLocalVideo(null)}
           onCompleted={() => {
             if (auth.currentUser) {
               achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);

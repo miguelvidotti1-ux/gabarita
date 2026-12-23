@@ -6,7 +6,7 @@ import {
   BookOpen, ArrowRight, Book, X, Loader2, Share2, Download, 
   Plus, Minus, Search, Target, Zap, GraduationCap, Sparkles, User
 } from 'lucide-react';
-import { generateStudyMaterial, StudyMaterial, generateQuestions, Question } from '../services/geminiService';
+import { generateStudyMaterial, StudyMaterial, Question } from '../services/geminiService';
 import { missionEngine } from '../services/missionService';
 import { auth } from '../firebase';
 import { achievementService } from '../services/achievementService';
@@ -16,6 +16,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import LigacoesQuimicasMindMap from './LigacoesQuimicasMindMap';
 import ChemistryVideoModal from './ChemistryVideoModal';
+import QuizConfigModal from './QuizConfigModal';
 import { authFetch } from '../utils/authFetch';
 
 const SUBJECT_COLORS: Record<string, { bg: string; text: string; border: string; btn: string; chartColors: string[] }> = {
@@ -209,11 +210,14 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
   }, [vestibular, searchQuery]);
 
   const [loading, setLoading] = useState(false);
-  const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [loadingRecommendation, setLoadingRecommendation] = useState(false);
   const [material, setMaterial] = useState<StudyMaterial[] | null>(null);
   const [loadingTopic, setLoadingTopic] = useState<string | null>(null);
-  const [loadingQuizTopic, setLoadingQuizTopic] = useState<string | null>(null);
+  const [quizModalConfig, setQuizModalConfig] = useState<{
+    isOpen: boolean;
+    subject?: string;
+    topic?: string;
+  }>({ isOpen: false });
   const [isDownloading, setIsDownloading] = useState(false);
   const [totalTimeLimit, setTotalTimeLimit] = useState(0);
   const [showChemistryVideoModal, setShowChemistryVideoModal] = useState(false);
@@ -350,34 +354,18 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
     }
   };
 
-  const handleGenerateTopicQuiz = async (subject: string, topicName: string) => {
-    setLoadingQuizTopic(topicName);
-    try {
-      const questions = await generateQuestions(vestibular, { [`${subject}: ${topicName}`]: { count: 5, difficulty: 'médio' } });
-      const totalTime = totalTimeLimit > 0 ? totalTimeLimit * 60 : undefined;
-      onStartQuiz(questions, false, totalTime);
-    } catch (error) {
-      console.error("Erro ao gerar quiz do tópico:", error);
-      alert("Houve um erro ao gerar as questões. Tente novamente.");
-    } finally {
-      setLoadingQuizTopic(null);
-    }
+  const handleOpenTopicQuiz = (subject: string, topicName: string) => {
+    setQuizModalConfig({
+      isOpen: true,
+      subject,
+      topic: topicName,
+    });
   };
 
-  const handleStartRandomQuiz = async () => {
-    setLoadingQuiz(true);
-    try {
-      const subjects = data.map(s => s.subject);
-      const randomSubjects = subjects.sort(() => 0.5 - Math.random()).slice(0, 3);
-      const questions = await generateQuestions(vestibular, randomSubjects.reduce((acc, s) => ({ ...acc, [s]: { count: 5, difficulty: 'médio' } }), {}));
-      const totalTime = totalTimeLimit > 0 ? totalTimeLimit * 60 : undefined;
-      onStartQuiz(questions, false, totalTime);
-    } catch (error) {
-      console.error("Erro ao gerar quiz:", error);
-      alert("Houve um erro ao gerar o quiz. Tente novamente.");
-    } finally {
-      setLoadingQuiz(false);
-    }
+  const handleOpenDynamicQuiz = () => {
+    setQuizModalConfig({
+      isOpen: true,
+    });
   };
 
   const handleDownloadPDF = async () => {
@@ -684,11 +672,10 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
                           </button>
                           <button 
                             type="button"
-                            onClick={() => handleGenerateTopicQuiz(subject.subject, topic.name)}
-                            disabled={loadingQuizTopic === topic.name}
-                            className="text-[11px] font-bold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/40 px-2.5 py-1 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                            onClick={() => handleOpenTopicQuiz(subject.subject, topic.name)}
+                            className="text-[11px] font-bold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/40 px-2.5 py-1 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 flex items-center gap-1 transition-colors cursor-pointer"
                           >
-                            {loadingQuizTopic === topic.name ? <Loader2 size={11} className="animate-spin" /> : <Zap size={11} />}
+                            <Zap size={11} />
                             <span>Quiz</span>
                           </button>
                         </div>
@@ -919,24 +906,26 @@ export default function Conteudos({ vestibular, onStartQuiz }: { vestibular: Ves
           
           <button 
             type="button"
-            onClick={handleStartRandomQuiz}
-            disabled={loadingQuiz}
-            className="w-full lg:w-auto px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-sm sm:text-base transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2.5 shrink-0 cursor-pointer disabled:opacity-50"
+            onClick={handleOpenDynamicQuiz}
+            className="w-full lg:w-auto px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-sm sm:text-base transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2.5 shrink-0 cursor-pointer"
           >
-            {loadingQuiz ? (
-              <>
-                <Loader2 className="animate-spin" size={18} />
-                <span>PROCESSANDO...</span>
-              </>
-            ) : (
-              <>
-                <Zap size={18} className="text-amber-400" />
-                <span>INICIAR AGORA</span>
-              </>
-            )}
+            <Zap size={18} className="text-amber-400" />
+            <span>CONFIGURAR E INICIAR</span>
           </button>
         </div>
       </div>
+
+      <QuizConfigModal
+        isOpen={quizModalConfig.isOpen}
+        onClose={() => setQuizModalConfig({ isOpen: false })}
+        defaultVestibular={vestibular}
+        availableSubjects={data}
+        initialSubject={quizModalConfig.subject}
+        initialTopic={quizModalConfig.topic}
+        defaultTimeLimit={totalTimeLimit}
+        onTimeLimitChange={setTotalTimeLimit}
+        onStartQuiz={onStartQuiz}
+      />
 
       {showChemistryVideoModal && (
         <ChemistryVideoModal

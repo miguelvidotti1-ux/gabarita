@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   signInWithPopup,
@@ -7,20 +7,21 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
-  sendPasswordResetEmail,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
   signOut,
+  type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth, syncUserProfileToFirestore } from '../firebase';
 import { TurnstileWidget } from './TurnstileWidget';
 import { authFetch, getClientAuthToken, setInMemoryAuthToken } from '../utils/authFetch';
+import { extractFirebaseUserEmail, mapGoogleAuthError } from '../utils/authErrors';
 import {
   RESEND_COOLDOWN_SECONDS,
-  buildPasswordResetActionCodeSettings,
   evaluatePasswordPolicy,
   isValidEmailFormat,
+  sendPasswordResetSafely,
   validatePasswordWithFirebase,
 } from '../utils/passwordPolicy';
 import { 
@@ -94,8 +95,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return false;
     }
   });
+  const popupInFlightRef = useRef(false);
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+
+  // Keep Firebase persistence aligned with "Lembrar de mim" without blocking click gestures
+  useEffect(() => {
+    setPersistence(
+      auth,
+      rememberMe ? browserLocalPersistence : browserSessionPersistence
+    ).catch(() => {
+      // Ignore storage restriction errors until explicit sign-in reports them
+    });
+  }, [rememberMe]);
 
 
   // Form states - Cadastro
@@ -103,7 +115,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
   const [regMinor, setRegMinor] = useState(false);
+  const regPolicy = evaluatePasswordPolicy(regPassword);
+  const regPasswordsMatch = regConfirmPassword.length > 0 && regPassword === regConfirmPassword;
+  const regPasswordsMismatch = regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
   const [regGuardianConsent, setRegGuardianConsent] = useState(false);
   const [regLgpdAccepted, setRegLgpdAccepted] = useState(false);
   const [regError, setRegError] = useState('');
@@ -159,12 +176,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     return regex.test(val);
   };
 
-  const syncServerSessionFromFirebase = async (lembrar: boolean) => {
-    const resp = await authFetch('/api/auth/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lembrar }),
-    });
+  const syncServerSessionFromFirebase = async (
+    lembrar: boolean,
+    firebaseUser?: FirebaseUser | null
+  ) => {
+    const requestSession = async (forceRefresh: boolean) => {
+      const targetUser = firebaseUser || auth.currentUser;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (targetUser) {
+        try {
+          const idToken = await targetUser.getIdToken(forceRefresh);
+          if (idToken) {
+            headers.Authorization = `Bearer ${idToken}`;
+          }
+        } catch {
+          // Fall back to authFetch token resolution
+        }
+      }
+      return authFetch('/api/auth/session', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ lembrar }),
+      });
+    };
+
+    let resp = await requestSession(false);
+    if (resp.status === 401 && (firebaseUser || auth.currentUser)) {
+      resp = await requestSession(true);
+    }
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}));
       throw new Error(data?.error || 'Não foi possível validar a sessão segura.');
@@ -173,15 +212,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   // Social login via Google (Firebase Authentication)
+  // NOTE: Do NOT await anything before signInWithPopup so browsers keep transient user activation.
   const loginSocialGoogle = async () => {
+    if (popupInFlightRef.current) return;
+    popupInFlightRef.current = true;
     setLoading(true);
     try {
-      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       const result = await signInWithPopup(auth, provider);
-      if (!result.user?.uid || !result.user?.email) {
-        throw new Error('Conta Google não retornou identificador válido.');
+      const resolvedEmail = extractFirebaseUserEmail(result.user);
+      if (!result.user?.uid || !resolvedEmail) {
+        throw new Error('Sua conta Google não forneceu um e-mail válido.');
       }
 
       const profileSync = await syncUserProfileToFirestore(result.user);
@@ -192,25 +234,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       setInMemoryAuthToken(null);
-      await syncServerSessionFromFirebase(rememberMe);
+      await syncServerSessionFromFirebase(rememberMe, result.user);
 
       const userObj = {
         uid: result.user.uid,
-        email: result.user.email,
-        displayName: result.user.displayName || result.user.email.split('@')[0],
+        email: resolvedEmail,
+        displayName: result.user.displayName || resolvedEmail.split('@')[0],
         emailVerified: result.user.emailVerified,
       };
       showToast('success', 'Login com Google realizado com sucesso!');
       setTimeout(() => {
         if (onLoginSuccess) onLoginSuccess(userObj);
       }, 300);
-    } catch (popupErr: any) {
-      const msg =
-        popupErr?.code === 'auth/popup-closed-by-user'
-          ? 'Login cancelado antes da conclusão.'
-          : popupErr?.message || 'Não foi possível concluir o login com o Google.';
-      showToast('error', msg);
+    } catch (popupErr: unknown) {
+      const mapped = mapGoogleAuthError(popupErr);
+      if (!mapped.silent && mapped.message) {
+        showToast('error', mapped.message);
+      }
     } finally {
+      popupInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -433,7 +475,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         // Mensagem uniforme para evitar enumeração de contas
         setRegError('Não foi possível concluir o cadastro com estes dados. Caso já possua conta, tente entrar ou recuperar sua senha.');
       } else if (code === 'auth/weak-password') {
-        setRegError('Escolha uma senha mais forte com letras e números.');
+        setRegError('A senha deve ter no mínimo 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.');
       } else if (code === 'auth/too-many-requests') {
         setRegError('Muitas tentativas em sequência. Aguarde alguns instantes.');
       } else {
@@ -473,14 +515,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         return;
       }
 
-      await sendPasswordResetEmail(
-        auth,
-        targetEmail,
-        buildPasswordResetActionCodeSettings()
-      ).catch((err: unknown) => {
-        const code = (err as { code?: string })?.code;
-        if (code !== 'auth/user-not-found' && code !== 'auth/user-disabled') throw err;
-      });
+      await sendPasswordResetSafely(auth, targetEmail);
 
       setRecEmail(targetEmail);
       setRecSent(true);
@@ -490,9 +525,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         'success',
         'Se houver uma conta elegível vinculada a esse e-mail, você receberá as instruções.'
       );
-    } catch {
+    } catch (err: unknown) {
+      const code = String((err as { code?: string })?.code || '');
       setTurnstileReset((n) => n + 1);
-      setRecError('Não foi possível solicitar a recuperação agora. Tente novamente em instantes.');
+      if (code === 'auth/too-many-requests') {
+        setRecError('Muitas solicitações seguidas. Aguarde alguns minutos e tente novamente.');
+      } else if (code === 'auth/network-request-failed') {
+        setRecError('Sem conexão com a internet. Verifique sua rede e tente novamente.');
+      } else if (code === 'auth/invalid-email') {
+        setRecError('Digite um e-mail válido para receber o link de recuperação.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setRecError('A recuperação por e-mail e senha não está habilitada no momento. Use o login com Google ou fale com o suporte.');
+      } else {
+        setRecError('Não foi possível solicitar a recuperação agora. Tente novamente em instantes.');
+      }
     } finally {
       setLoading(false);
     }
@@ -907,29 +953,127 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
-                      Senha forte (mín. 8 caracteres, maiúsc., minúsc., número e especial)
+                    <label
+                      htmlFor="reg-password"
+                      className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider"
+                    >
+                      Criar senha
                     </label>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="Ex: Estudo@2026"
-                      required
-                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
-                    />
+                    <div className="relative">
+                      <Lock
+                        aria-hidden="true"
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none"
+                      />
+                      <input
+                        id="reg-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="Ex: Estudo@2026"
+                        required
+                        className="w-full py-3 pl-10 pr-11 bg-[#111520] border border-white/10 focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.2)] rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((v) => !v)}
+                        aria-label={showRegPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
+                      >
+                        {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {regPassword.length > 0 && (
+                      <div className="mt-2.5 p-3 rounded-xl bg-[#0D111A] border border-white/10 space-y-2" aria-live="polite">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-400 font-medium">Força da senha</span>
+                          <span className="font-bold" style={{ color: regPolicy.strengthColor }}>
+                            {regPolicy.strengthLabel}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <motion.div
+                            initial={false}
+                            animate={{
+                              width: `${(regPolicy.score / 5) * 100}%`,
+                              backgroundColor: regPolicy.strengthColor,
+                            }}
+                            transition={{ duration: 0.25, ease: 'easeOut' }}
+                            className="h-full rounded-full"
+                          />
+                        </div>
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1" aria-label="Requisitos da senha">
+                          {regPolicy.rules.map((rule) => (
+                            <li
+                              key={rule.id}
+                              className={`flex items-center gap-1.5 text-[11px] ${
+                                rule.met ? 'text-emerald-400 font-medium' : 'text-slate-400'
+                              }`}
+                            >
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border shrink-0 ${
+                                  rule.met
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                                    : 'border-white/20'
+                                }`}
+                              >
+                                {rule.met && <Check size={9} strokeWidth={3} />}
+                              </span>
+                              <span>{rule.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">Confirmar senha</label>
-                    <input
-                      type="password"
-                      value={regConfirmPassword}
-                      onChange={(e) => setRegConfirmPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      className="w-full py-3 px-4 bg-[#111520] border border-white/10 focus:border-blue-500 rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600"
-                    />
+                    <label
+                      htmlFor="reg-confirm-password"
+                      className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider"
+                    >
+                      Repetir senha
+                    </label>
+                    <div className="relative">
+                      <ShieldCheck
+                        aria-hidden="true"
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none"
+                      />
+                      <input
+                        id="reg-confirm-password"
+                        type={showRegConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={regConfirmPassword}
+                        onChange={(e) => setRegConfirmPassword(e.target.value)}
+                        placeholder="Digite sua senha novamente"
+                        required
+                        className={`w-full py-3 pl-10 pr-11 bg-[#111520] border rounded-xl text-slate-100 text-sm outline-none transition-all placeholder:text-slate-600 ${
+                          regPasswordsMismatch
+                            ? 'border-red-500 focus:border-red-500 focus:shadow-[0_0_0_3px_rgba(239,68,68,0.18)]'
+                            : regPasswordsMatch
+                            ? 'border-emerald-500/70 focus:border-emerald-500 focus:shadow-[0_0_0_3px_rgba(16,185,129,0.18)]'
+                            : 'border-white/10 focus:border-blue-500 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.2)]'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegConfirmPassword((v) => !v)}
+                        aria-label={showRegConfirmPassword ? 'Ocultar confirmação de senha' : 'Mostrar confirmação de senha'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
+                      >
+                        {showRegConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {regPasswordsMismatch && (
+                      <p className="mt-1.5 text-xs text-red-400 font-medium" role="alert">
+                        As senhas não coincidem.
+                      </p>
+                    )}
+                    {regPasswordsMatch && (
+                      <p className="mt-1.5 text-xs text-emerald-400 font-medium flex items-center gap-1">
+                        <Check size={12} strokeWidth={3} />
+                        <span>As senhas coincidem.</span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-2.5 pt-1">
@@ -1101,11 +1245,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          setRecSent(false);
+                          setRecError('');
+                        }}
+                        className="w-full py-2.5 text-xs font-semibold text-blue-400 hover:text-blue-300 underline transition-colors cursor-pointer"
+                      >
+                        Digitou errado? Alterar e-mail
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           setScreen('login');
                           setRecSent(false);
                           setRecError('');
                         }}
-                        className="w-full py-2.5 text-xs font-semibold text-slate-400 hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        className="w-full py-2 text-xs font-semibold text-slate-400 hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <ArrowLeft size={14} />
                         <span>Voltar para o login</span>

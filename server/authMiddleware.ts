@@ -172,6 +172,7 @@ export async function authenticateFirebaseUser(req: Request): Promise<VerifiedFi
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
       issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
       audience: FIREBASE_PROJECT_ID,
+      clockTolerance: 30,
     });
 
     const uid = typeof payload.sub === 'string' ? payload.sub : '';

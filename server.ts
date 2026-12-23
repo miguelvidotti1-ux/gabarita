@@ -756,12 +756,31 @@ DIRETRIZES:
 
   app.post("/api/gemini/questions", requireAuth, aiRateLimiter, async (req, res) => {
     try {
-      const vestibular = String(req.body?.vestibular || "ENEM").slice(0, 40);
-      const style = String(req.body?.style || "padrão").slice(0, 80);
-      const subjectPrompt = String(req.body?.subjectPrompt || "").slice(0, 400);
-      const prompt = `Gere questões de múltipla escolha para o vestibular ${vestibular} sobre: ${subjectPrompt}.
-Estilo: ${style}
-Formato: 5 alternativas (A-E).
+      const rawVestibulares = Array.isArray(req.body?.vestibulares)
+        ? req.body.vestibulares
+            .map((v: unknown) => String(v || "").trim())
+            .filter(Boolean)
+            .slice(0, 14)
+        : [];
+      const fallbackVestibular = String(req.body?.vestibular || "ENEM").trim().slice(0, 200);
+      const vestibularLabel = rawVestibulares.length > 0
+        ? rawVestibulares.join(", ").slice(0, 200)
+        : (fallbackVestibular || "ENEM");
+      const style = String(req.body?.style || "padrão").trim().slice(0, 1200);
+      const subjectPrompt = String(req.body?.subjectPrompt || "").trim().slice(0, 800);
+      const rawCount = Number(req.body?.count);
+      const countInstruction = Number.isFinite(rawCount) && rawCount >= 1
+        ? `Gere EXATAMENTE ${Math.min(20, Math.floor(rawCount))} questões.`
+        : "";
+      const multiExamInstruction = rawVestibulares.length > 1
+        ? `Distribua as questões de forma equilibrada entre os seguintes vestibulares: ${vestibularLabel}. Inclua o nome do vestibular correspondente no início do enunciado (ex: "[ENEM]" ou "[Fuvest]") e siga o estilo típico de cada banca.`
+        : `Siga fielmente o estilo do vestibular ${vestibularLabel}.`;
+
+      const prompt = `Gere questões de múltipla escolha para o(s) vestibular(es) ${vestibularLabel} sobre: ${subjectPrompt}.
+${countInstruction}
+${multiExamInstruction}
+Diretrizes de estilo: ${style}
+Formato: 5 alternativas (A-E) com apenas uma alternativa correta (correctAnswer de 0 a 4).
 Se houver imagem, forneça a URL no campo "image", senão null.
 Retorne APENAS um array JSON:
 [

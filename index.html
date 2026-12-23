@@ -52,7 +52,7 @@
           if ('caches' in window) {
             caches.keys().then(function(keys) {
               keys.forEach(function(key) {
-                if (key !== 'gabarita-v1' && (key.indexOf('study-app-cache') !== -1 || key.indexOf('v1') !== -1)) {
+                if (key !== 'gabarita-v2' && (key.indexOf('study-app-cache') !== -1 || key.indexOf('v1') !== -1)) {
                   caches.delete(key);
                 }
               });
@@ -1883,7 +1883,12 @@ window.Simulado = (() => {
 </script>
 <script>
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    });
   }
 </script>
   </body>
