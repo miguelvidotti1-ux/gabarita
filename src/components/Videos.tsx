@@ -6,8 +6,10 @@ import { achievementService } from '../services/achievementService';
 import { missionEngine } from '../services/missionService';
 import ChemistryVideoModal from './ChemistryVideoModal';
 import LocalVideoModal from './LocalVideoModal';
+import { videoCompletionTracker } from '../services/videoCompletion';
 
 interface VideoItem {
+  id?: string;
   title: string;
   materia: string;
   vestibular: string;
@@ -22,6 +24,7 @@ interface VideoItem {
 
 const VIDEOS: VideoItem[] = [
   { 
+    id: 'ligacoes-quimicas',
     title: "Ligações Químicas", 
     materia: "Química", 
     vestibular: "ENEM", 
@@ -33,6 +36,7 @@ const VIDEOS: VideoItem[] = [
     descricao: "Camada de valência, Teoria do Octeto e exceções, ligações iônica, covalente e metálica, polaridade e exercícios resolvidos."
   },
   { 
+    id: 'media-moda-mediana',
     title: "Média, Moda e Mediana", 
     materia: "Matemática", 
     vestibular: "ENEM", 
@@ -43,6 +47,7 @@ const VIDEOS: VideoItem[] = [
     descricao: "Medidas de tendência central, rol, unimodal, bimodal e amodal, macetes de vestibular e exercício resolvido."
   },
   { 
+    id: 'brasil-colonia',
     title: "Brasil Colônia", 
     materia: "História", 
     vestibular: "ENEM", 
@@ -53,6 +58,7 @@ const VIDEOS: VideoItem[] = [
     descricao: "Estrutura colonial (1500–1822), plantation, pacto colonial, política, sociedade e Igreja, macetes de vestibular e questão comentada de Antonil."
   },
   { 
+    id: 'funcoes-1-2-grau',
     title: "Funções (1° e 2° grau)", 
     materia: "Matemática", 
     vestibular: "ENEM", 
@@ -77,42 +83,17 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
   const [searchQuery, setSearchQuery] = useState('');
   const [materiaFilter, setMateriaFilter] = useState('all');
   const [vestibularFilter, setVestibularFilter] = useState('all');
-  const [showChemistryModal, setShowChemistryModal] = useState(false);
-  const [activeLocalVideo, setActiveLocalVideo] = useState<VideoItem | null>(null);
+  const [activeVideo, setActiveVideo] = useState<{ video: VideoItem; ownerId: string | null } | null>(null);
 
-  const trackVideoWatch = (materia: string) => {
-    try {
-      missionEngine.getMissionsForToday().forEach(m => {
-        if (m.type === 'watch' && (m.topic === materia || m.topic === 'review')) {
-          missionEngine.updateProgress(m.id, 1);
-        }
-      });
-    } catch (err) {
-      console.error(err);
-    }
-    if (auth.currentUser) {
-      achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
-    }
-  };
+  const handleCompleted = (session: NonNullable<typeof activeVideo>) => {
+    const { video, ownerId } = session;
+    // A troca de conta durante a reprodução não credita a aula ao próximo usuário.
+    if ((auth.currentUser?.uid ?? null) !== ownerId) return;
 
-  const handleVideoClick = (video: VideoItem) => {
-    if (video.isInteractive) {
-      setShowChemistryModal(true);
-      trackVideoWatch(video.materia);
-      return;
-    }
+    // IDs explícitos sobrevivem à troca de arquivos; títulos/categoria dão suporte a novas aulas.
+    const lessonId = video.id ?? JSON.stringify([video.vestibular, video.materia, video.title]);
+    if (!videoCompletionTracker.claim(ownerId, lessonId)) return;
 
-    if (video.videoSrc) {
-      setActiveLocalVideo(video);
-      trackVideoWatch(video.materia);
-      return;
-    }
-
-    // Open URL if available (if not, search on YouTube)
-    const url = video.url || "https://www.youtube.com/results?search_query=" + encodeURIComponent("Aula " + video.title);
-    window.open(url, '_blank');
-
-    // Update Daily Missions for video-watching ('watch')
     try {
       missionEngine.getMissionsForToday().forEach(m => {
         if (m.type === 'watch' && (m.topic === video.materia || m.topic === 'review')) {
@@ -122,11 +103,20 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
     } catch (err) {
       console.error(err);
     }
-
-    // Update User Metas/Achievements automatically
-    if (auth.currentUser) {
-      achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
+    if (ownerId) {
+      void achievementService.trackActivity(ownerId, 'aulas', 1);
     }
+  };
+
+  const handleVideoClick = (video: VideoItem) => {
+    if (video.isInteractive || video.videoSrc) {
+      setActiveVideo({ video, ownerId: auth.currentUser?.uid ?? null });
+      return;
+    }
+
+    // Abrir um link externo não comprova que a aula foi concluída.
+    const url = video.url || "https://www.youtube.com/results?search_query=" + encodeURIComponent("Aula " + video.title);
+    window.open(url, '_blank');
   };
 
   const materias = useMemo(() => ['all', ...new Set(VIDEOS.map(v => v.materia))].sort(), []);
@@ -283,34 +273,26 @@ export default function Videos({ vestibular: currentVestibularProp }: { vestibul
         )}
       </div>
 
-      {showChemistryModal && (
+      {activeVideo?.video.isInteractive && (
         <ChemistryVideoModal
-          videoSrc={VIDEOS[0].videoSrc}
-          poster={VIDEOS[0].thumbnail}
-          onClose={() => setShowChemistryModal(false)}
-          onCompleted={() => {
-            if (auth.currentUser) {
-              achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
-            }
-          }}
+          videoSrc={activeVideo.video.videoSrc}
+          poster={activeVideo.video.thumbnail}
+          onClose={() => setActiveVideo(null)}
+          onCompleted={() => handleCompleted(activeVideo)}
         />
       )}
 
-      {activeLocalVideo && activeLocalVideo.videoSrc && (
+      {activeVideo && !activeVideo.video.isInteractive && activeVideo.video.videoSrc && (
         <LocalVideoModal
-          title={activeLocalVideo.title}
-          materia={activeLocalVideo.materia}
-          vestibular={activeLocalVideo.vestibular}
-          duracao={activeLocalVideo.duracao}
-          descricao={activeLocalVideo.descricao}
-          videoSrc={activeLocalVideo.videoSrc}
-          poster={activeLocalVideo.thumbnail}
-          onClose={() => setActiveLocalVideo(null)}
-          onCompleted={() => {
-            if (auth.currentUser) {
-              achievementService.trackActivity(auth.currentUser.uid, 'aulas', 1);
-            }
-          }}
+          title={activeVideo.video.title}
+          materia={activeVideo.video.materia}
+          vestibular={activeVideo.video.vestibular}
+          duracao={activeVideo.video.duracao}
+          descricao={activeVideo.video.descricao}
+          videoSrc={activeVideo.video.videoSrc}
+          poster={activeVideo.video.thumbnail}
+          onClose={() => setActiveVideo(null)}
+          onCompleted={() => handleCompleted(activeVideo)}
         />
       )}
     </div>
