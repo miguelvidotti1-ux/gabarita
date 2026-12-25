@@ -21,6 +21,8 @@ import {
 } from './sisuTypes';
 
 const AREA_KEYS: AreaEnem[] = ['LC', 'CH', 'CN', 'MT', 'RED'];
+// Edital Sisu 2027, itens 1.4.3.1 e 3.3: ano mais recente só após as cinco áreas.
+const DESEMPATE_AREAS: readonly AreaEnem[] = ['RED', 'LC', 'MT', 'CN', 'CH'];
 
 export function clampNota(valor: number): number {
   if (!Number.isFinite(valor)) return 0;
@@ -159,7 +161,7 @@ export function melhorEdicao(
   todasEdicoes: ResultadoEdicaoAvaliada[];
 } {
   const validSet = new Set<number>(edicoesValidas);
-  const avaliadas: ResultadoEdicaoAvaliada[] = edicoes
+  const avaliadas = edicoes
     .filter((ed) => validSet.has(ed.edicao))
     .map((ed) => {
       const redacaoZero = ed.notas.RED <= 0;
@@ -173,7 +175,7 @@ export function melhorEdicao(
         motivoDescarte = 'Nota 0 na Redação invalida esta edição do Enem.';
       }
 
-      return {
+      const resultado: ResultadoEdicaoAvaliada = {
         edicao: ed.edicao,
         treineiro: ed.treineiro,
         redacaoZero,
@@ -182,24 +184,32 @@ export function melhorEdicao(
         elegibilidade,
         notaFinal: elegibilidade.notaComBonus,
       };
+      return { resultado, notas: ed.notas };
     })
-    .sort((a, b) => b.edicao - a.edicao);
+    .sort((a, b) => b.resultado.edicao - a.resultado.edicao);
 
-  const candidatasValidas = avaliadas.filter((item) => !item.descartada);
+  const todasEdicoes = avaliadas.map(({ resultado }) => resultado);
+  const candidatasValidas = avaliadas.filter((item) => !item.resultado.descartada);
   if (candidatasValidas.length === 0) {
-    return { melhor: null, todasEdicoes: avaliadas };
+    return { melhor: null, todasEdicoes };
   }
 
-  const elegiveis = candidatasValidas.filter((item) => item.elegibilidade.elegivel);
+  const elegiveis = candidatasValidas.filter((item) => item.resultado.elegibilidade.elegivel);
   const pool = elegiveis.length > 0 ? elegiveis : candidatasValidas;
 
   const melhor = pool.reduce((best, curr) => {
-    if (curr.notaFinal > best.notaFinal) return curr;
-    if (curr.notaFinal === best.notaFinal && curr.edicao > best.edicao) return curr;
+    if (curr.resultado.notaFinal > best.resultado.notaFinal) return curr;
+    if (curr.resultado.notaFinal === best.resultado.notaFinal) {
+      for (const area of DESEMPATE_AREAS) {
+        if (curr.notas[area] > best.notas[area]) return curr;
+        if (curr.notas[area] < best.notas[area]) return best;
+      }
+      if (curr.resultado.edicao > best.resultado.edicao) return curr;
+    }
     return best;
   });
 
-  return { melhor, todasEdicoes: avaliadas };
+  return { melhor: melhor.resultado, todasEdicoes };
 }
 
 /**
